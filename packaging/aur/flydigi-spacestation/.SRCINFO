@@ -20,6 +20,6 @@ pkgbase = flydigi-spacestation
 	replaces = vader-companion
 	options = !lto
 	source = flydigi-spacestation-0.2.2.tar.gz::https://github.com/JochemKuipers/flydigi-spacestation-linux/archive/refs/tags/v0.2.2.tar.gz
-	sha256sums = SKIP
+	sha256sums = e84f0d23a1a4552920e87cc739934130e6c904796adfa094e05c75f84cd329ea
 
 pkgname = flydigi-spacestation
