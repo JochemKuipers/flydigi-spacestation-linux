@@ -20,11 +20,40 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from flydigi.gamepad_config import (
+    MOTION_ACT_HOLD,
+    MOTION_ACT_TOGGLE,
+    MOTION_MAP_LEFT_STICK,
+    MOTION_MAP_MOUSE,
+    MOTION_MAP_OFF,
+    MOTION_MAP_RIGHT_STICK,
+)
 from flydigi.ipc import DaemonClient
 
+from .labels import KEY_LABELS
 from .workers import BackgroundRpc
 
 Rpc = Callable[..., dict]
+
+# Activation keys users commonly bind for gyro aim.
+_MOTION_ACT_KEYS = (
+    12,  # LT
+    13,  # RT
+    10,  # LB
+    11,  # RB
+    14,  # L3
+    15,  # R3
+    18,  # M1
+    19,  # M2
+    20,  # M3
+    21,  # M4
+    16,  # C
+    17,  # Z
+    4,  # A
+    5,  # B
+    7,  # X
+    8,  # Y
+)
 
 
 def _card() -> QFrame:
@@ -182,8 +211,8 @@ class FeelPage(QWidget):
         title = QLabel("Feel")
         title.setObjectName("PageTitle")
         lead = QLabel(
-            "Tune deadzones and response limits for each stick and trigger, "
-            "and set how strong the motors feel."
+            "Tune deadzones, gyro-to-stick mapping, and motor strength. "
+            "Needs USB or the 2.4 GHz dongle (DInput) to load or save."
         )
         lead.setObjectName("PageLead")
         lead.setWordWrap(True)
@@ -284,6 +313,69 @@ class FeelPage(QWidget):
         trow.addStretch()
         vl.addLayout(trow)
         side.addWidget(vib)
+
+        motion = _card()
+        ml = QVBoxLayout(motion)
+        ml.setContentsMargins(16, 16, 16, 16)
+        ml.setSpacing(10)
+        mt = QLabel("Motion sensing")
+        mt.setObjectName("CardTitle")
+        ml.addWidget(mt)
+        mtip = QLabel(
+            "Onboard gyro → stick (also applies in XInput). "
+            "Set to Off to stop stick drift from the gyro."
+        )
+        mtip.setObjectName("Muted")
+        mtip.setWordWrap(True)
+        ml.addWidget(mtip)
+        self.motion_map = QComboBox()
+        for value, label in (
+            (MOTION_MAP_OFF, "Off"),
+            (MOTION_MAP_LEFT_STICK, "Left stick"),
+            (MOTION_MAP_RIGHT_STICK, "Right stick"),
+            (MOTION_MAP_MOUSE, "Mouse (host — limited on Linux)"),
+        ):
+            self.motion_map.addItem(label, value)
+        self.motion_map.currentIndexChanged.connect(self._on_motion_changed)
+        ml.addWidget(self.motion_map)
+
+        self.motion_act = QComboBox()
+        self.motion_act.addItem("Hold button", MOTION_ACT_HOLD)
+        self.motion_act.addItem("Toggle button", MOTION_ACT_TOGGLE)
+        self.motion_act.currentIndexChanged.connect(lambda _i: self._mark_dirty())
+        ml.addWidget(self.motion_act)
+
+        self.motion_key = QComboBox()
+        for kid in _MOTION_ACT_KEYS:
+            name = KEY_LABELS[kid] if kid < len(KEY_LABELS) else f"Key {kid}"
+            self.motion_key.addItem(name, kid)
+        self.motion_key.currentIndexChanged.connect(lambda _i: self._mark_dirty())
+        ml.addWidget(self.motion_key)
+
+        self.motion_sens = QSlider(Qt.Orientation.Horizontal)
+        self.motion_sens.setRange(1, 100)
+        self.motion_sens.setValue(25)
+        self.motion_sens_val = QLabel("25")
+        self.motion_sens_val.setObjectName("Value")
+        self.motion_sens.valueChanged.connect(self._on_motion_sliders)
+        srow = QHBoxLayout()
+        srow.addWidget(QLabel("Sensitivity"))
+        srow.addWidget(self.motion_sens, stretch=1)
+        srow.addWidget(self.motion_sens_val)
+        ml.addLayout(srow)
+
+        self.motion_dz = QSlider(Qt.Orientation.Horizontal)
+        self.motion_dz.setRange(0, 50)
+        self.motion_dz.setValue(10)
+        self.motion_dz_val = QLabel("10")
+        self.motion_dz_val.setObjectName("Value")
+        self.motion_dz.valueChanged.connect(self._on_motion_sliders)
+        drow = QHBoxLayout()
+        drow.addWidget(QLabel("Deadzone"))
+        drow.addWidget(self.motion_dz, stretch=1)
+        drow.addWidget(self.motion_dz_val)
+        ml.addLayout(drow)
+        side.addWidget(motion)
 
         actions = _card()
         al = QVBoxLayout(actions)
@@ -386,6 +478,7 @@ class FeelPage(QWidget):
         self.motor_r.blockSignals(False)
         self.motor_l_val.setText(f"{self.motor_l.value()}%")
         self.motor_r_val.setText(f"{self.motor_r.value()}%")
+        self._apply_motion_from_config(self._config.get("motion") or {})
         self._dirty = False
         self._apply_target_to_sliders()
         self.status.setText("Loaded from the controller.")
@@ -405,6 +498,7 @@ class FeelPage(QWidget):
             main_switch=self.motor_on.isChecked(),
             left={"scale": self.motor_l.value()},
             right={"scale": self.motor_r.value()},
+            motion=self._motion_payload(),
         ).get("ok")
         if ok:
             self._dirty = False
@@ -452,6 +546,64 @@ class FeelPage(QWidget):
     def _on_motor_sliders(self) -> None:
         self.motor_l_val.setText(f"{self.motor_l.value()}%")
         self.motor_r_val.setText(f"{self.motor_r.value()}%")
+        self._mark_dirty()
+
+    def _set_combo_data(self, combo: QComboBox, value: int) -> None:
+        idx = combo.findData(value)
+        if idx < 0:
+            # Unknown key from pad — add a temporary entry so we don't clobber it.
+            combo.addItem(f"Key {value}", value)
+            idx = combo.findData(value)
+        combo.blockSignals(True)
+        combo.setCurrentIndex(max(0, idx))
+        combo.blockSignals(False)
+
+    def _apply_motion_from_config(self, motion: dict[str, Any]) -> None:
+        self._set_combo_data(self.motion_map, int(motion.get("map_type", MOTION_MAP_OFF)))
+        self._set_combo_data(
+            self.motion_act, int(motion.get("open_map_method", MOTION_ACT_HOLD))
+        )
+        self._set_combo_data(self.motion_key, int(motion.get("open_key_id", 12)))
+        self.motion_sens.blockSignals(True)
+        self.motion_dz.blockSignals(True)
+        self.motion_sens.setValue(max(1, min(100, int(motion.get("sens_x", 25) or 25))))
+        self.motion_dz.setValue(max(0, min(50, int(motion.get("zero", 10) or 0))))
+        self.motion_sens.blockSignals(False)
+        self.motion_dz.blockSignals(False)
+        self.motion_sens_val.setText(str(self.motion_sens.value()))
+        self.motion_dz_val.setText(str(self.motion_dz.value()))
+        self._sync_motion_enabled()
+
+    def _motion_payload(self) -> dict[str, int]:
+        sens = self.motion_sens.value()
+        return {
+            "map_type": int(self.motion_map.currentData()),
+            "open_map_method": int(self.motion_act.currentData()),
+            "open_key_id": int(self.motion_key.currentData()),
+            "zero": self.motion_dz.value(),
+            "sens_x": sens,
+            "sens_y": sens,
+        }
+
+    def _sync_motion_enabled(self) -> None:
+        on = int(self.motion_map.currentData()) != MOTION_MAP_OFF
+        for w in (
+            self.motion_act,
+            self.motion_key,
+            self.motion_sens,
+            self.motion_dz,
+        ):
+            w.setEnabled(on)
+
+    @Slot()
+    def _on_motion_changed(self) -> None:
+        self._sync_motion_enabled()
+        self._mark_dirty()
+
+    @Slot()
+    def _on_motion_sliders(self) -> None:
+        self.motion_sens_val.setText(str(self.motion_sens.value()))
+        self.motion_dz_val.setText(str(self.motion_dz.value()))
         self._mark_dirty()
 
     @Slot()

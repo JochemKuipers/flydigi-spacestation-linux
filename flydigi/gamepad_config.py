@@ -117,11 +117,28 @@ class MotorConfig:
     right: MotorSide = field(default_factory=MotorSide)
 
 
+# MotionMapping MapType (config bytes 137..145) — Space Station / vader4ctl.
+MOTION_MAP_OFF = 0
+MOTION_MAP_LEFT_STICK = 1
+MOTION_MAP_RIGHT_STICK = 2
+MOTION_MAP_MOUSE = 3  # host-side on Linux; firmware still stores the enum
+MOTION_MAP_NAMES = {
+    MOTION_MAP_OFF: "Off",
+    MOTION_MAP_LEFT_STICK: "Left stick",
+    MOTION_MAP_RIGHT_STICK: "Right stick",
+    MOTION_MAP_MOUSE: "Mouse (host)",
+}
+
+# OpenMapMethod — how the activation key enables gyro.
+MOTION_ACT_TOGGLE = 0  # press to toggle
+MOTION_ACT_HOLD = 1
+
+
 @dataclass
 class MotionConfig:
-    map_type: int = 0
-    open_key_id: int = 0
-    open_map_method: int = 0
+    map_type: int = MOTION_MAP_OFF
+    open_key_id: int = 12  # LT — common SS default for hold-to-aim
+    open_map_method: int = MOTION_ACT_HOLD
     zero: int = 0
     sens_x: int = 50
     sens_y: int = 50

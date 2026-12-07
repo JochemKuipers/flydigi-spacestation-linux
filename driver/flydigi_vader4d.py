@@ -640,6 +640,8 @@ class Daemon:
                 self._reply(c, self._cmd_config_set_motor(msg))
             elif cmd == "config_set_feel":
                 self._reply(c, self._cmd_config_set_feel(msg))
+            elif cmd == "config_set_motion":
+                self._reply(c, self._cmd_config_set_motion(msg))
             elif cmd == "actions_get":
                 self._reply(
                     c,
@@ -888,6 +890,24 @@ class Daemon:
                 if field in patch:
                     setattr(motor, field, int(patch[field]))
 
+    def _patch_motion(self, cfg, msg: dict[str, Any]) -> None:
+        patch = msg.get("motion")
+        if not patch:
+            return
+        m = cfg.motion
+        for field in (
+            "map_type",
+            "open_key_id",
+            "open_map_method",
+            "zero",
+            "sens_x",
+            "sens_y",
+            "mode",
+            "open_key_ext_id",
+        ):
+            if field in patch:
+                setattr(m, field, int(patch[field]))
+
     def _cmd_config_set_sticks(self, msg: dict[str, Any]) -> dict[str, Any]:
         cfg = self._fetch_config()
         self._patch_sticks(cfg, msg)
@@ -914,11 +934,18 @@ class Daemon:
         self._write_config(cfg)
         return {"ok": True}
 
+    def _cmd_config_set_motion(self, msg: dict[str, Any]) -> dict[str, Any]:
+        cfg = self._fetch_config()
+        self._patch_motion(cfg, msg)
+        self._write_config(cfg)
+        return {"ok": True, "motion": cfg.motion.__dict__}
+
     def _cmd_config_set_feel(self, msg: dict[str, Any]) -> dict[str, Any]:
-        """One fetch+write for sticks/triggers and motors (Feel page)."""
+        """One fetch+write for sticks/triggers, motors, and motion (Feel page)."""
         cfg = self._fetch_config()
         self._patch_sticks(cfg, msg)
         self._patch_motor(cfg, msg)
+        self._patch_motion(cfg, msg)
         self._write_config(cfg)
         return {"ok": True}
 

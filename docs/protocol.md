@@ -71,7 +71,7 @@ currently 0 in our daemon). UI hotspots: `app/ui/assets/ss4/device_config_f4.jso
 | 13–108 | Key map (32×3: map_id, turbo_type, turbo); `255` = native; slot id = SS4 key id |
 | 109–122 | Stick curves (2×7: type, zero/deadzone, p0x, p0y, p1x, p1y, end) |
 | 123–136 | Trigger curves (2×7) |
-| 137–144 | Motion |
+| 137–144 | Motion (`MapType`, open key, method, deadzone, sens X/Y, mode, ext key). `MapType`: `0` off, `1` left stick, `2` right stick, `3` mouse (host). Method: `0` toggle, `1` hold. Gyro→stick runs onboard (incl. XInput). |
 | 145–153 | Motors (main_switch, L/R type/min/max/scale) |
 | 154+ | Trigger motors / lunpan / macros / padding → 840 B total on v1.3 |
 

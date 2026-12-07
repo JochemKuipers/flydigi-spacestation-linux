@@ -40,6 +40,30 @@ def main() -> int:
     sticks = sub.add_parser("deadzone")
     sticks.add_argument("--left", type=int, default=None)
     sticks.add_argument("--right", type=int, default=None)
+    motion = sub.add_parser(
+        "motion-set",
+        help="set onboard gyro map (0=off 1=left stick 2=right stick 3=mouse)",
+    )
+    motion.add_argument(
+        "--map",
+        type=int,
+        required=True,
+        choices=(0, 1, 2, 3),
+        help="0=off 1=left stick 2=right stick 3=mouse",
+    )
+    motion.add_argument("--key", type=int, default=None, help="activation key id")
+    motion.add_argument(
+        "--hold",
+        action="store_true",
+        help="activation = hold (default is leave existing / toggle)",
+    )
+    motion.add_argument(
+        "--toggle",
+        action="store_true",
+        help="activation = toggle",
+    )
+    motion.add_argument("--sens", type=int, default=None, help="sensitivity 1..100")
+    motion.add_argument("--deadzone", type=int, default=None, help="gyro deadzone 0..50")
 
     args = p.parse_args()
     path = args.socket or default_socket_path()
@@ -87,6 +111,25 @@ def main() -> int:
                 if args.right is not None:
                     payload["right_stick"] = {"zero": args.right}
                 print(json.dumps(c.request("config_set_sticks", **payload), indent=2))
+            elif args.cmd == "motion-set":
+                motion_patch: dict = {"map_type": args.map}
+                if args.key is not None:
+                    motion_patch["open_key_id"] = args.key
+                if args.hold:
+                    motion_patch["open_map_method"] = 1
+                elif args.toggle:
+                    motion_patch["open_map_method"] = 0
+                if args.sens is not None:
+                    motion_patch["sens_x"] = args.sens
+                    motion_patch["sens_y"] = args.sens
+                if args.deadzone is not None:
+                    motion_patch["zero"] = args.deadzone
+                print(
+                    json.dumps(
+                        c.request("config_set_motion", motion=motion_patch),
+                        indent=2,
+                    )
+                )
     except (ConnectionError, FileNotFoundError, OSError) as exc:
         print(f"Cannot reach daemon at {path}: {exc}", file=sys.stderr)
         print("Start: systemctl --user start flydigi-vader4d.service", file=sys.stderr)
