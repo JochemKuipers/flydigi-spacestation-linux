@@ -8,54 +8,42 @@ Native Linux support for the Flydigi Vader 4 Pro **without** Xbox/XInput spoofin
 |-----------|--------|
 | Diagnosis (dongle DInput) | Done — [docs/diagnosis.md](docs/diagnosis.md) |
 | Protocol (IF2 cmds + config) | Live-verified — [docs/protocol.md](docs/protocol.md) |
-| `flydigi-vader4d` (uinput + socket) | Implemented |
-| Space Station Linux GUI | Themed companion (`app/ui/`) — profiles / sticks / lighting / rumble / firmware |
+| `flydigi-vader4d` (Rust daemon) | Primary — `crates/flydigi-daemon` |
+| Space Station Linux GUI | Primary — Slint UI `crates/flydigi-ui` (`flydigi-spacestation`) |
 | Firmware updater | Working — USB IF3 HID OTA ([docs/firmware.md](docs/firmware.md)); wired only |
 | Bluetooth DInput (blue) | Input working — calibrated map ([docs/bluetooth.md](docs/bluetooth.md)) |
 | Bluetooth XInput (white) | Xbox `045e:02e0` spoof — out of scope |
+| Legacy Python tree | Still in-repo; distro packaging not yet switched to Rust |
 
-**Feature matrix:** full LED / rumble / onboard config = **dongle or USB**. BT DInput is input-only (same limit as official Space Station).
+**Feature matrix:** [docs/re/feature-matrix.md](docs/re/feature-matrix.md). Full LED / rumble / onboard config = **dongle or USB**. BT DInput is input-only (same limit as official Space Station).
 
 ## Requirements
 
 - Linux with `hidraw` + `uinput`
-- Python 3.11+ with `python-evdev` (`pacman -S python-evdev`)
-- GUI: `pacman -S pyside6`
+- Rust stable (edition 2021) for building from source
+- Slint UI: fontconfig + X11/xkbcommon (+ Qt5 widgets style optional)
 - Controller in **PC/DInput** mode (blue LED)
 - Dongle or wired USB `04b4:2412` (for config/LED/rumble), and/or BT `d7d7:0041`
 
 ## Packages
 
-Separate packages (AUR / `.deb` / `.rpm`, plus AppImage for the UI):
-
-| Package | Role |
-|---------|------|
-| `flydigi-vader4d` | Driver, `flydigi-ctl`, udev, user systemd unit |
-| `vader-companion` | Qt companion app |
-
-See [packaging/README.md](packaging/README.md) for build recipes.
+GitHub Releases attach prebuilt `x86_64-linux` binaries for the daemon and UI. AUR / `.deb` / `.rpm` recipes under [packaging/](packaging/) still stage the legacy Python tree until that path is updated.
 
 ## Quick start (from source)
 
 ```bash
-# udev + user systemd unit (once)
-./scripts/install-driver.sh
+# udev (once)
+sudo cp udev/*.rules /etc/udev/rules.d/ && sudo udevadm control --reload
 
-# Or foreground daemon
-python3 driver/flydigi_vader4d.py   # or: flydigi-vader4d
+# Build
+cargo build --release -p flydigi-daemon -p flydigi-ui
 
-# CLI against the daemon socket
-python3 app/flydigi_ctl.py info
-python3 app/flydigi_ctl.py rumble 255 255 --ms 1500
-python3 app/flydigi_ctl.py led-set --r 0 --g 255 --b 0 --brightness 80
-
-# Companion UI
-python3 app/vader_companion.py      # or: vader-companion
-
-# Firmware (wired DInput; IF3) — or use the Firmware tab
-python3 scripts/ota-flash.py          # prompts YES
-python3 scripts/ota-dry-run.py        # start frame only
+# Run
+./target/release/flydigi-vader4d &
+./target/release/flydigi-spacestation
 ```
+
+Optional: install the user systemd unit from `packaging/systemd/flydigi-vader4d.service` (point `ExecStart` at your install path).
 
 The daemon creates a uinput device named **Flydigi Vader 4 Pro** and listens on `$XDG_RUNTIME_DIR/flydigi-vader4d.sock` (USB keeps `04b4:2412`; BT publishes `d7d7:0041`).
 
@@ -65,7 +53,7 @@ The daemon creates a uinput device named **Flydigi Vader 4 Pro** and listens on 
 USB IF2 hidraw  ─┐
                  ├──► flydigi-vader4d ──► uinput (games)
 BT VADER4P evdev─┘         │
-                           └── Unix socket ──► vader_companion / flydigi_ctl
+                           └── Unix socket ──► flydigi-spacestation / flydigi-ctl
 ```
 
 USB IF2 is exclusive to the daemon. On BT the daemon grabs `Flydigi VADER4P` so `KEY_ENTER` (Z) does not type into the desktop.

@@ -8,7 +8,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use serde_json::{json, Value};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 slint::include_modules!();
 
@@ -24,6 +24,10 @@ fn rust_socket() -> PathBuf {
 }
 
 fn rpc(cmd: Value) -> Result<Value, String> {
+    rpc_timeout(cmd, Duration::from_secs(25))
+}
+
+fn rpc_timeout(cmd: Value, read_timeout: Duration) -> Result<Value, String> {
     let path = rust_socket();
     if !path.exists() {
         return Err(format!(
@@ -32,7 +36,7 @@ fn rpc(cmd: Value) -> Result<Value, String> {
         ));
     }
     let mut stream = UnixStream::connect(&path).map_err(|e| format!("connect: {e}"))?;
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(25)));
+    let _ = stream.set_read_timeout(Some(read_timeout));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
     stream
         .write_all(format!("{cmd}\n").as_bytes())
@@ -69,11 +73,51 @@ fn curve_from_json(cfg: &Value, path: &str, default_end: f32) -> CurveInfo {
     }
 }
 
+/// SS Trigger stroke = `curve.Zero` … `curve.End` (End kept == Point1_X).
+/// Repair stale blobs where End < Zero by falling back to Point1_X.
+fn trigger_from_json(cfg: &Value, path: &str) -> CurveInfo {
+    let mut c = curve_from_json(cfg, path, 255.0);
+    let mut start = c.zero.clamp(0.0, 255.0);
+    let mut end = c.end.clamp(0.0, 255.0);
+    if end < start {
+        end = c.p1x.clamp(start, 255.0);
+    }
+    if end < start {
+        std::mem::swap(&mut start, &mut end);
+    }
+    c.zero = start;
+    c.end = end;
+    c.p0x = start;
+    c.p0y = start;
+    c.p1x = end;
+    c.p1y = end;
+    c.curve_type = 0.0;
+    c
+}
+
+/// SS3 `TriggerViewModel` stroke write: Zero/Point0 = start, End/Point1 = end.
+fn trigger_stroke_json(start: u8, end: u8) -> Value {
+    let (start, end) = if start <= end {
+        (start, end)
+    } else {
+        (end, start)
+    };
+    json!({
+        "type": 0,
+        "zero": start,
+        "p0x": start,
+        "p0y": start,
+        "p1x": end,
+        "p1y": end,
+        "end": end,
+    })
+}
+
 fn apply_config(ui: &AppWindow, cfg: &Value) {
     ui.set_left_stick(curve_from_json(cfg, "/left_stick", 127.0));
     ui.set_right_stick(curve_from_json(cfg, "/right_stick", 127.0));
-    ui.set_left_trigger(curve_from_json(cfg, "/left_trigger", 255.0));
-    ui.set_right_trigger(curve_from_json(cfg, "/right_trigger", 255.0));
+    ui.set_left_trigger(trigger_from_json(cfg, "/left_trigger"));
+    ui.set_right_trigger(trigger_from_json(cfg, "/right_trigger"));
     if let Some(motor) = cfg.get("motor") {
         ui.set_grip_on(
             motor
@@ -84,13 +128,27 @@ fn apply_config(ui: &AppWindow, cfg: &Value) {
         ui.set_grip_scale(f32_field(motor, "/left/scale", 100.0));
     }
     if let Some(motion) = cfg.get("motion") {
-        ui.set_gyro_map(
-            motion
-                .get("map_type")
-                .and_then(Value::as_u64)
-                .unwrap_or(0) as i32,
-        );
-        ui.set_gyro_sens(f32_field(motion, "/sens_x", 63.0));
+        let map = motion
+            .get("map_type")
+            .and_then(Value::as_u64)
+            .unwrap_or(0) as i32;
+        ui.set_gyro_map(map);
+        let sens = f32_field(motion, "/sens_x", 63.0);
+        ui.set_gyro_sens(sens);
+        // Re-arm host mouse if this profile stores MapType mouse.
+        if map == 3 {
+            let host_sens = (f64::from(sens) / 63.0) * 0.02;
+            let _ = rpc(json!({
+                "cmd": "gyro_mouse",
+                "enable": true,
+                "sens": host_sens,
+                "deadzone": motion
+                    .get("zero")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(40)
+                    .max(8) as i32
+            }));
+        }
     }
     if let Some(tm) = cfg.get("trigger_motor") {
         ui.set_trig_motor_on(
@@ -98,21 +156,34 @@ fn apply_config(ui: &AppWindow, cfg: &Value) {
                 .and_then(Value::as_bool)
                 .unwrap_or(true),
         );
-        ui.set_trig_motor_scale(f32_field(tm, "/left/line/scale", 100.0));
+        let mut scale = f32_field(tm, "/left/line/scale", 50.0);
+        if scale < 1.0 {
+            scale = 1.0;
+        }
+        ui.set_trig_motor_scale(scale.min(100.0));
+        let mut amin = f32_field(tm, "/left/line/min", 30.0).clamp(1.0, 100.0);
+        let mut amax = f32_field(tm, "/left/line/max", 80.0).clamp(1.0, 100.0);
+        if amax < amin {
+            std::mem::swap(&mut amin, &mut amax);
+        }
+        ui.set_trig_amp_min(amin);
+        ui.set_trig_amp_max(amax);
     }
-    if let Some(at) = cfg.get("auto_trigger") {
-        let side = ui.get_trig_side();
-        let path = if side == 0 {
-            "/left/mode"
-        } else {
-            "/right/mode"
-        };
-        ui.set_trig_adapt_mode(
-            at.pointer(path)
-                .and_then(Value::as_u64)
-                .unwrap_or(0)
-                .min(4) as i32,
-        );
+    if ui.get_device().support_adapt_trigger {
+        if let Some(at) = cfg.get("auto_trigger") {
+            let side = ui.get_trig_side();
+            let path = if side == 0 {
+                "/left/mode"
+            } else {
+                "/right/mode"
+            };
+            ui.set_trig_adapt_mode(
+                at.pointer(path)
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0)
+                    .min(5) as i32,
+            );
+        }
     }
     if let Some(keys) = cfg.get("keys").and_then(Value::as_array) {
         let mut maps = HashMap::new();
@@ -157,16 +228,41 @@ fn refresh_all(ui: &AppWindow) {
     match rpc(json!({"cmd": "info"})) {
         Ok(v) if v.get("ok") == Some(&json!(true)) => {
             if let Some(info) = v.get("info") {
+                let device_code = info
+                    .get("device_code")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        info.get("device_id")
+                            .and_then(Value::as_u64)
+                            .and_then(|id| u8::try_from(id).ok())
+                            .and_then(flydigi_core::device::code_from_device_id)
+                            .map(str::to_owned)
+                    })
+                    .unwrap_or_else(|| "f4".into());
+                let support_adapt = info
+                    .get("support_adapt_trigger")
+                    .and_then(Value::as_bool)
+                    .unwrap_or_else(|| {
+                        flydigi_core::device::support_adapt_trigger(&device_code)
+                    });
                 ui.set_device(DeviceInfo {
                     connected: info
                         .get("connected")
                         .and_then(Value::as_bool)
                         .unwrap_or(false),
-                    name: SharedString::from(
-                        info.get("name")
+                    name: SharedString::from({
+                        let raw = info
+                            .get("name")
                             .and_then(Value::as_str)
-                            .unwrap_or("Vader 4 Pro"),
-                    ),
+                            .unwrap_or("Vader 4 Pro");
+                        // USB product string is noisy ("Flydigi Flydigi VADER4").
+                        if raw.to_ascii_uppercase().contains("VADER") {
+                            "Vader 4 Pro"
+                        } else {
+                            raw
+                        }
+                    }),
                     firmware: SharedString::from(
                         info.get("firmware")
                             .and_then(Value::as_str)
@@ -178,9 +274,35 @@ fn refresh_all(ui: &AppWindow) {
                             .and_then(Value::as_str)
                             .unwrap_or(""),
                     ),
+                    device_code: SharedString::from(device_code),
+                    support_adapt_trigger: support_adapt,
                 });
                 if let Some(slot) = info.get("slot").and_then(Value::as_u64) {
                     ui.set_profile_slot(slot as i32);
+                }
+                if let Some(upd) = info.get("fw_update") {
+                    let available = upd
+                        .get("available")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    ui.set_fw_update_available(available);
+                    ui.set_fw_update_version(SharedString::from(
+                        upd.get("version").and_then(Value::as_str).unwrap_or(""),
+                    ));
+                    let pad = upd
+                        .get("pad_version")
+                        .and_then(Value::as_str)
+                        .unwrap_or("?");
+                    let name = upd.get("name").and_then(Value::as_str).unwrap_or("");
+                    ui.set_fw_update_label(SharedString::from(if name.is_empty() {
+                        format!("pad {pad} → update available")
+                    } else {
+                        format!("{name} · pad {pad}")
+                    }));
+                } else {
+                    ui.set_fw_update_available(false);
+                    ui.set_fw_update_version(SharedString::from(""));
+                    ui.set_fw_update_label(SharedString::from(""));
                 }
             }
             ui.set_status(SharedString::from(""));
@@ -191,6 +313,48 @@ fn refresh_all(ui: &AppWindow) {
                 .unwrap_or("info failed"),
         )),
         Err(e) => ui.set_status(SharedString::from(e)),
+    }
+    match rpc(json!({"cmd": "func_config_get"})) {
+        Ok(v) if v.get("ok") == Some(&json!(true)) => {
+            if let Some(rate) = v
+                .pointer("/func/return_rate")
+                .and_then(Value::as_u64)
+            {
+                ui.set_report_rate(rate as i32);
+            }
+            if let Some(mins) = v.pointer("/func/sleep_time").and_then(Value::as_u64) {
+                ui.set_sleep_minutes(mins as i32);
+            }
+            if let Some(b) = v
+                .pointer("/func/trigger_jitter_off")
+                .and_then(Value::as_bool)
+            {
+                // wire flag is "jitter eliminated" (on when true in our parse)
+                ui.set_trigger_jitter(b);
+            }
+            if let Some(b) = v
+                .pointer("/func/joy_auto_correct")
+                .and_then(Value::as_bool)
+            {
+                ui.set_joy_auto_correct(b);
+            }
+            if let Some(b) = v.pointer("/func/js_rebounce").and_then(Value::as_bool) {
+                ui.set_js_rebounce(b);
+            }
+        }
+        _ => {}
+    }
+    match rpc(json!({"cmd": "actions_get"})) {
+        Ok(v) if v.get("ok") == Some(&json!(true)) => {
+            if let Some(keys) = v.get("keys").and_then(Value::as_array) {
+                let names: Vec<SharedString> = keys
+                    .iter()
+                    .filter_map(|k| k.as_str().map(SharedString::from))
+                    .collect();
+                ui.set_host_key_choices(ModelRc::new(VecModel::from(names)));
+            }
+        }
+        _ => {}
     }
 
     if let Ok(v) = rpc(json!({"cmd": "current_slot"})) {
@@ -231,6 +395,8 @@ fn refresh_all(ui: &AppWindow) {
             });
         }
     }
+
+    refresh_host_profiles(ui);
 }
 
 fn curve_json(c: &CurveInfo) -> Value {
@@ -243,6 +409,29 @@ fn curve_json(c: &CurveInfo) -> Value {
         "p1y": c.p1y as u8,
         "end": c.end as u8,
     })
+}
+
+fn refresh_host_profiles(ui: &AppWindow) {
+    match rpc(json!({"cmd": "host_profile_list"})) {
+        Ok(v) if v.get("ok") == Some(&json!(true)) => {
+            let names: Vec<SharedString> = v
+                .get("profiles")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|x| x.as_str().map(SharedString::from))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let idx = ui.get_host_profile_index().clamp(
+                0,
+                names.len().saturating_sub(1) as i32,
+            );
+            ui.set_host_profiles(slint::ModelRc::new(slint::VecModel::from(names)));
+            ui.set_host_profile_index(idx);
+        }
+        _ => {}
+    }
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -278,6 +467,70 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     let ui_weak = ui.as_weak();
+    ui.on_refresh_host_profiles(move || {
+        if let Some(ui) = ui_weak.upgrade() {
+            refresh_host_profiles(&ui);
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    ui.on_save_host_profile(move || {
+        if let Some(ui) = ui_weak.upgrade() {
+            let slot = ui.get_profile_slot();
+            let name = format!(
+                "slot{slot}-{}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0)
+            );
+            match rpc(json!({"cmd": "host_profile_save", "name": name})) {
+                Ok(v) if v.get("ok") == Some(&json!(true)) => {
+                    let saved = v
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("profile");
+                    refresh_host_profiles(&ui);
+                    ui.set_status(SharedString::from(format!("saved host profile {saved}")));
+                }
+                Ok(v) => ui.set_status(SharedString::from(
+                    v.get("error")
+                        .and_then(Value::as_str)
+                        .unwrap_or("host save failed"),
+                )),
+                Err(e) => ui.set_status(SharedString::from(e)),
+            }
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    ui.on_load_host_profile(move || {
+        if let Some(ui) = ui_weak.upgrade() {
+            let names = ui.get_host_profiles();
+            let idx = ui.get_host_profile_index();
+            if idx < 0 || idx as usize >= names.row_count() {
+                ui.set_status(SharedString::from("pick a host profile"));
+                return;
+            }
+            let name = names.row_data(idx as usize).unwrap_or_default();
+            match rpc(json!({"cmd": "host_profile_load", "name": name.to_string()})) {
+                Ok(v) if v.get("ok") == Some(&json!(true)) => {
+                    if let Some(cfg) = v.get("config") {
+                        apply_config(&ui, cfg);
+                    }
+                    ui.set_status(SharedString::from(format!("loaded host profile {name}")));
+                }
+                Ok(v) => ui.set_status(SharedString::from(
+                    v.get("error")
+                        .and_then(Value::as_str)
+                        .unwrap_or("host load failed"),
+                )),
+                Err(e) => ui.set_status(SharedString::from(e)),
+            }
+        }
+    });
+
+    let ui_weak = ui.as_weak();
     ui.on_apply_common(move || {
         if let Some(ui) = ui_weak.upgrade() {
             let on = ui.get_grip_on();
@@ -291,6 +544,49 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             })) {
                 Ok(v) if v.get("ok") == Some(&json!(true)) => {
                     ui.set_status(SharedString::from("vibration saved"));
+                }
+                Ok(v) => ui.set_status(SharedString::from(
+                    v.get("error").and_then(Value::as_str).unwrap_or("fail"),
+                )),
+                Err(e) => ui.set_status(SharedString::from(e)),
+            }
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    ui.on_apply_report_rate(move || {
+        if let Some(ui) = ui_weak.upgrade() {
+            let rate = ui.get_report_rate() as u8;
+            match rpc(json!({"cmd": "report_rate_set", "rate": rate})) {
+                Ok(v) if v.get("ok") == Some(&json!(true)) => {
+                    let hz = v.get("hz").and_then(Value::as_u64).unwrap_or(0);
+                    if let Some(r) = v.get("return_rate").and_then(Value::as_u64) {
+                        ui.set_report_rate(r as i32);
+                    }
+                    ui.set_status(SharedString::from(format!("report rate {hz} Hz")));
+                }
+                Ok(v) => ui.set_status(SharedString::from(
+                    v.get("error").and_then(Value::as_str).unwrap_or("fail"),
+                )),
+                Err(e) => ui.set_status(SharedString::from(e)),
+            }
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    ui.on_apply_sleep_time(move || {
+        if let Some(ui) = ui_weak.upgrade() {
+            let minutes = ui.get_sleep_minutes() as u8;
+            match rpc(json!({"cmd": "sleep_time_set", "minutes": minutes})) {
+                Ok(v) if v.get("ok") == Some(&json!(true)) => {
+                    if let Some(m) = v.get("sleep_time").and_then(Value::as_u64) {
+                        ui.set_sleep_minutes(m as i32);
+                    }
+                    ui.set_status(SharedString::from(if minutes == 0 {
+                        "sleep never".into()
+                    } else {
+                        format!("sleep {minutes} min")
+                    }));
                 }
                 Ok(v) => ui.set_status(SharedString::from(
                     v.get("error").and_then(Value::as_str).unwrap_or("fail"),
@@ -357,33 +653,62 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ui.on_apply_trigger(move || {
         if let Some(ui) = ui_weak.upgrade() {
             let side = ui.get_trig_side();
-            let scale = ui.get_trig_motor_scale() as u8;
+            let (start, end) = if side == 0 {
+                let t = ui.get_left_trigger();
+                (t.zero as u8, t.end as u8)
+            } else {
+                let t = ui.get_right_trigger();
+                (t.zero as u8, t.end as u8)
+            };
+            let stroke = trigger_stroke_json(start, end);
             let mut body = if side == 0 {
                 json!({
                     "cmd": "config_set_feel",
-                    "left_trigger": curve_json(&ui.get_left_trigger()),
+                    "left_trigger": stroke.clone(),
                     "save_flash": true
                 })
             } else {
                 json!({
                     "cmd": "config_set_feel",
-                    "right_trigger": curve_json(&ui.get_right_trigger()),
+                    "right_trigger": stroke.clone(),
                     "save_flash": true
                 })
             };
+            let scale = ui.get_trig_motor_scale().clamp(1.0, 100.0) as u8;
+            let mut amin = ui.get_trig_amp_min().clamp(1.0, 100.0) as u8;
+            let mut amax = ui.get_trig_amp_max().clamp(1.0, 100.0) as u8;
+            if amax < amin {
+                std::mem::swap(&mut amin, &mut amax);
+            }
+            // SS syncs vibration intensity + amplitude across both triggers.
             body["trigger_motor"] = json!({
                 "main_switch": ui.get_trig_motor_on(),
-                "left": {"scale": scale},
-                "right": {"scale": scale},
+                "left": {"scale": scale, "min": amin, "max": amax},
+                "right": {"scale": scale, "min": amin, "max": amax},
             });
-            let mode = ui.get_trig_adapt_mode();
-            body["auto_trigger"] = if side == 0 {
-                json!({"left": {"mode": mode}, "right": {"mode": mode}})
-            } else {
-                json!({"left": {"mode": mode}, "right": {"mode": mode}})
-            };
+            if ui.get_device().support_adapt_trigger {
+                let mode = ui.get_trig_adapt_mode();
+                body["auto_trigger"] = json!({
+                    "left": {"mode": mode},
+                    "right": {"mode": mode}
+                });
+            }
             match rpc(body) {
                 Ok(v) if v.get("ok") == Some(&json!(true)) => {
+                    // Refresh UI curves from what we wrote so L/R stay consistent.
+                    if side == 0 {
+                        ui.set_left_trigger(trigger_from_json(
+                            &json!({"left_trigger": stroke}),
+                            "/left_trigger",
+                        ));
+                    } else {
+                        ui.set_right_trigger(trigger_from_json(
+                            &json!({"right_trigger": stroke}),
+                            "/right_trigger",
+                        ));
+                    }
+                    ui.set_trig_amp_min(f32::from(amin));
+                    ui.set_trig_amp_max(f32::from(amax));
                     ui.set_status(SharedString::from("trigger saved"));
                 }
                 Ok(v) => ui.set_status(SharedString::from(
@@ -399,11 +724,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if let Some(ui) = ui_weak.upgrade() {
             let map = ui.get_gyro_map();
             let sens = ui.get_gyro_sens() as u8;
-            let _ = rpc(json!({
+            // Host mouse: scale so UI mid (63) ≈ 0.02 (previous default).
+            let host_sens = (f64::from(sens) / 63.0) * 0.02;
+            match rpc(json!({
                 "cmd": "gyro_mouse",
                 "enable": map == 3,
-                "sens": 0.02
-            }));
+                "sens": host_sens,
+                "deadzone": 40
+            })) {
+                Ok(v) if v.get("ok") != Some(&json!(true)) && map == 3 => {
+                    ui.set_status(SharedString::from(
+                        v.get("error")
+                            .and_then(Value::as_str)
+                            .unwrap_or("gyro mouse failed"),
+                    ));
+                    return;
+                }
+                Err(e) if map == 3 => {
+                    ui.set_status(SharedString::from(e));
+                    return;
+                }
+                _ => {}
+            }
             match rpc(json!({
                 "cmd": "config_set_motion",
                 "motion": {
@@ -414,7 +756,229 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "save_flash": true
             })) {
                 Ok(v) if v.get("ok") == Some(&json!(true)) => {
-                    ui.set_status(SharedString::from("gyro saved"));
+                    ui.set_status(SharedString::from(if map == 3 {
+                        "gyro → mouse (host) saved"
+                    } else {
+                        "gyro saved"
+                    }));
+                }
+                Ok(v) => ui.set_status(SharedString::from(
+                    v.get("error").and_then(Value::as_str).unwrap_or("fail"),
+                )),
+                Err(e) => ui.set_status(SharedString::from(e)),
+            }
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    ui.on_apply_host_action(move || {
+        if let Some(ui) = ui_weak.upgrade() {
+            let id = ui.get_selected_key_id();
+            if id < 0 {
+                ui.set_status(SharedString::from("select a button first"));
+                return;
+            }
+            let mode = ui.get_host_action_mode();
+            let ka = ui.get_host_key_a().to_string();
+            let kb = ui.get_host_key_b().to_string();
+            let mut keys = vec![ka];
+            if mode == 2 && !kb.is_empty() {
+                keys.insert(0, kb);
+            }
+            let mode_s = match mode {
+                2 => "combo",
+                3 => "macro",
+                _ => "keyboard",
+            };
+            let mut actions = json!({});
+            if let Ok(v) = rpc(json!({"cmd": "actions_get"})) {
+                if let Some(a) = v.get("actions").cloned() {
+                    actions = a;
+                }
+            }
+            let mut entry = json!({"mode": mode_s, "keys": keys});
+            if mode == 3 {
+                entry["hold_ms"] = json!(ui.get_host_macro_hold_ms() as u64);
+                entry["delay_ms"] = json!(ui.get_host_macro_delay_ms() as u64);
+                entry["trigger"] = json!("once");
+            }
+            actions[id.to_string()] = entry;
+            match rpc(json!({"cmd": "actions_set", "actions": actions})) {
+                Ok(v) if v.get("ok") == Some(&json!(true)) => {
+                    let _ = rpc(json!({
+                        "cmd": "config_set_keys",
+                        "keys": [{"id": id, "map_id": 254, "turbo_type": 0, "turbo": 0}],
+                        "save_flash": true
+                    }));
+                    ui.set_status(SharedString::from(format!("host {mode_s} on key {id}")));
+                }
+                Ok(v) => ui.set_status(SharedString::from(
+                    v.get("error").and_then(Value::as_str).unwrap_or("fail"),
+                )),
+                Err(e) => ui.set_status(SharedString::from(e)),
+            }
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    ui.on_apply_onboard_macro(move || {
+        if let Some(ui) = ui_weak.upgrade() {
+            let id = ui.get_selected_key_id();
+            if id < 0 {
+                ui.set_status(SharedString::from("select a button first"));
+                return;
+            }
+            let target = ui.get_onboard_macro_target().clamp(0, 21) as u8;
+            let hold = (ui.get_onboard_macro_hold_ms() as u32).max(16);
+            let mut macros = Vec::new();
+            if let Ok(v) = rpc(json!({"cmd": "config_get"})) {
+                if let Some(arr) = v
+                    .get("config")
+                    .and_then(|c| c.get("macros"))
+                    .and_then(Value::as_array)
+                {
+                    for m in arr {
+                        if m.get("btn").and_then(Value::as_u64) != Some(id as u64) {
+                            macros.push(m.clone());
+                        }
+                    }
+                }
+            }
+            macros.push(json!({
+                "btn": id,
+                "trigger_type": 0,
+                "steps": [
+                    {"time_ms": 0, "btn": target, "state": 1},
+                    {"time_ms": hold, "btn": target, "state": 0},
+                ]
+            }));
+            if macros.len() > 5 {
+                ui.set_status(SharedString::from("onboard macros max 5 — clear one first"));
+                return;
+            }
+            match rpc(json!({"cmd": "config_set_macros", "macros": macros, "save_flash": true})) {
+                Ok(v) if v.get("ok") == Some(&json!(true)) => {
+                    if let Some(cfg) = v.get("config") {
+                        apply_config(&ui, cfg);
+                    }
+                    ui.set_status(SharedString::from(format!(
+                        "onboard macro on key {id} → btn {target}"
+                    )));
+                }
+                Ok(v) => ui.set_status(SharedString::from(
+                    v.get("error").and_then(Value::as_str).unwrap_or("fail"),
+                )),
+                Err(e) => ui.set_status(SharedString::from(e)),
+            }
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    ui.on_clear_onboard_macro(move || {
+        if let Some(ui) = ui_weak.upgrade() {
+            let id = ui.get_selected_key_id();
+            if id < 0 {
+                return;
+            }
+            let mut macros = Vec::new();
+            if let Ok(v) = rpc(json!({"cmd": "config_get"})) {
+                if let Some(arr) = v
+                    .get("config")
+                    .and_then(|c| c.get("macros"))
+                    .and_then(Value::as_array)
+                {
+                    for m in arr {
+                        if m.get("btn").and_then(Value::as_u64) != Some(id as u64) {
+                            macros.push(m.clone());
+                        }
+                    }
+                }
+            }
+            match rpc(json!({"cmd": "config_set_macros", "macros": macros, "save_flash": true})) {
+                Ok(v) if v.get("ok") == Some(&json!(true)) => {
+                    if let Some(cfg) = v.get("config") {
+                        apply_config(&ui, cfg);
+                    }
+                    ui.set_status(SharedString::from("onboard macro cleared"));
+                }
+                Ok(v) => ui.set_status(SharedString::from(
+                    v.get("error").and_then(Value::as_str).unwrap_or("fail"),
+                )),
+                Err(e) => ui.set_status(SharedString::from(e)),
+            }
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    ui.on_open_manual(move || {
+        if let Some(ui) = ui_weak.upgrade() {
+            let url = "https://shops.flydigi.com/pages/flydigi-vader-4-pro-gaming-controller-user-manual";
+            match std::process::Command::new("xdg-open").arg(url).spawn() {
+                Ok(_) => ui.set_status(SharedString::from("opened official manual")),
+                Err(e) => ui.set_status(SharedString::from(format!("open manual: {e}"))),
+            }
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    ui.on_clear_host_action(move || {
+        if let Some(ui) = ui_weak.upgrade() {
+            let id = ui.get_selected_key_id();
+            if id < 0 {
+                return;
+            }
+            let mut actions = json!({});
+            if let Ok(v) = rpc(json!({"cmd": "actions_get"})) {
+                if let Some(a) = v.get("actions").cloned() {
+                    actions = a;
+                }
+            }
+            if let Some(obj) = actions.as_object_mut() {
+                obj.remove(&id.to_string());
+            }
+            let _ = rpc(json!({"cmd": "actions_set", "actions": actions}));
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    ui.on_reset_all_mapping(move || {
+        if let Some(ui) = ui_weak.upgrade() {
+            let _ = rpc(json!({"cmd": "actions_set", "actions": {}}));
+            match rpc(json!({"cmd": "reset_key_mapping"})) {
+                Ok(v) if v.get("ok") == Some(&json!(true)) => {
+                    if let Some(cfg) = v.get("config") {
+                        apply_config(&ui, cfg);
+                    }
+                    ui.set_status(SharedString::from("all mappings reset"));
+                }
+                Ok(v) => ui.set_status(SharedString::from(
+                    v.get("error").and_then(Value::as_str).unwrap_or("fail"),
+                )),
+                Err(e) => ui.set_status(SharedString::from(e)),
+            }
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    ui.on_apply_func_flags(move || {
+        if let Some(ui) = ui_weak.upgrade() {
+            for (which, en) in [
+                ("trigger_jitter", ui.get_trigger_jitter()),
+                ("joy_auto_correct", ui.get_joy_auto_correct()),
+                ("js_rebounce", ui.get_js_rebounce()),
+            ] {
+                let _ = rpc(json!({"cmd": "func_flag_set", "which": which, "enabled": en}));
+            }
+            ui.set_status(SharedString::from("stick helpers applied"));
+        }
+    });
+
+    let ui_weak = ui.as_weak();
+    ui.on_joystick_reset(move || {
+        if let Some(ui) = ui_weak.upgrade() {
+            match rpc(json!({"cmd": "joystick_reset"})) {
+                Ok(v) if v.get("ok") == Some(&json!(true)) => {
+                    ui.set_status(SharedString::from("stick calibrate sent"));
                 }
                 Ok(v) => ui.set_status(SharedString::from(
                     v.get("error").and_then(Value::as_str).unwrap_or("fail"),
@@ -461,10 +1025,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let ui_weak = ui.as_weak();
     ui.on_rumble_test(move || {
         if let Some(ui) = ui_weak.upgrade() {
-            // SS3 getTestMotorCommand default uses 112/112 for 2s.
-            match rpc(json!({"cmd":"rumble","low":112,"high":112,"duration_ms":2000})) {
+            // Map grip intensity % → OUT lo/hi. SS default test is 112 (~44%);
+            // Strong is 255. At 100% use Strong so the slider matches feel.
+            let scale = ui.get_grip_scale().clamp(0.0, 100.0) / 100.0;
+            let level = (255.0 * scale).round().clamp(0.0, 255.0) as u8;
+            match rpc(json!({
+                "cmd": "rumble",
+                "low": level,
+                "high": level,
+                "duration_ms": 2000
+            })) {
                 Ok(v) if v.get("ok") == Some(&json!(true)) => {
-                    ui.set_status(SharedString::from("rumble 2s"));
+                    ui.set_status(SharedString::from(format!(
+                        "rumble 2s @ {level}/255 ({:.0}%)",
+                        scale * 100.0
+                    )));
                 }
                 Ok(v) => ui.set_status(SharedString::from(
                     v.get("error").and_then(Value::as_str).unwrap_or("rumble failed"),
@@ -475,21 +1050,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     let ui_weak = ui.as_weak();
-    ui.on_firmware_check(move || {
+    ui.on_firmware_install(move || {
         if let Some(ui) = ui_weak.upgrade() {
-            match rpc(json!({"cmd": "firmware_catalog"})) {
+            if !ui.get_fw_update_available() {
+                ui.set_status(SharedString::from("no firmware update available"));
+                return;
+            }
+            ui.set_status(SharedString::from(
+                "installing firmware (~40s, keep USB)…",
+            ));
+            match rpc_timeout(
+                json!({
+                    "cmd": "firmware_flash",
+                    "confirm": "FLASH",
+                    "skip_preflight": false
+                }),
+                Duration::from_secs(180),
+            ) {
                 Ok(v) if v.get("ok") == Some(&json!(true)) => {
-                    let fw = v.get("firmware").cloned().unwrap_or(json!({}));
-                    let ver = fw.get("version").and_then(Value::as_str).unwrap_or("?");
-                    let name = fw.get("name").and_then(Value::as_str).unwrap_or("");
+                    ui.set_fw_update_available(false);
+                    let msg = v
+                        .get("flash")
+                        .and_then(Value::as_str)
+                        .unwrap_or("flash ok");
                     ui.set_status(SharedString::from(format!(
-                        "catalog {ver} {name} (flash gated)"
+                        "{msg} — wait for pad reconnect"
                     )));
                 }
                 Ok(v) => ui.set_status(SharedString::from(
                     v.get("error")
                         .and_then(Value::as_str)
-                        .unwrap_or("catalog failed"),
+                        .unwrap_or("flash failed"),
                 )),
                 Err(e) => ui.set_status(SharedString::from(e)),
             }

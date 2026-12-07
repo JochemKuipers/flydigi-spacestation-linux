@@ -1,5 +1,97 @@
 // Space Station Linux — SS4 Vader F4 device page chrome.
-import { Button, Slider, Switch, ComboBox } from "std-widgets.slint";
+import { Button, Slider, Switch, ComboBox, ScrollView } from "std-widgets.slint";
+
+// Prefer intrinsic size — std-widgets stretch into leftover layout space by default.
+component SsButton inherits Button {
+    vertical-stretch: 0;
+    horizontal-stretch: 0;
+}
+component SsComboBox inherits ComboBox {
+    vertical-stretch: 0;
+}
+component SsSlider inherits Slider {
+    vertical-stretch: 0;
+}
+component SsSwitch inherits Switch {
+    vertical-stretch: 0;
+    horizontal-stretch: 0;
+}
+
+/// SS-style "?" help: opens a dismissible popup (no layout reflow).
+component SsInfoHint inherits TouchArea {
+    in property <string> tip;
+    width: 18px;
+    height: 18px;
+    vertical-stretch: 0;
+    horizontal-stretch: 0;
+    mouse-cursor: pointer;
+    clicked => { tip-popup.show(); }
+
+    Rectangle {
+        border-radius: 9px;
+        background: tip-popup.is-open ? #1a3d66 : #151922;
+        border-width: 1px;
+        border-color: tip-popup.is-open ? #2f8cff : #2a3344;
+        Text {
+            text: "?";
+            color: #c8e6ff;
+            font-size: 11px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    tip-popup := PopupWindow {
+        x: 0px;
+        y: root.height + 6px;
+        width: 300px;
+        height: tip-body.preferred-height;
+        close-policy: close-on-click-outside;
+
+        tip-body := Rectangle {
+            background: #141820;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: #2f8cff88;
+            drop-shadow-blur: 16px;
+            drop-shadow-color: #000000aa;
+            VerticalLayout {
+                padding: 12px;
+                spacing: 0px;
+                Text {
+                    text: root.tip;
+                    color: #c8d0de;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}
+
+/// Label + "?" packed tight (start-aligned) so the hint sits next to the text.
+component SsHintLabel inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> tip;
+    in property <color> label-color: #7a8499;
+    in property <length> label-size: 12px;
+    in property <int> label-weight: 400;
+    spacing: 6px;
+    alignment: start;
+    vertical-stretch: 0;
+    horizontal-stretch: 0;
+
+    Text {
+        text: root.label;
+        color: root.label-color;
+        font-size: root.label-size;
+        font-weight: root.label-weight;
+        vertical-alignment: center;
+        horizontal-stretch: 0;
+    }
+    SsInfoHint { tip: root.tip; }
+}
 
 export struct DeviceInfo {
     connected: bool,
@@ -7,6 +99,10 @@ export struct DeviceInfo {
     firmware: string,
     battery: int,
     transport: string,
+    /// SS `deviceCode` (e.g. f4, k2).
+    device-code: string,
+    /// SS `supportAdaptTrigger` — Racing/Sniper/… modes (not Vader 4).
+    support-adapt-trigger: bool,
 }
 
 export struct CurveInfo {
@@ -64,7 +160,7 @@ component ColorChannel inherits HorizontalLayout {
     in-out property <float> value;
     in property <string> label;
     in property <color> accent;
-    spacing: 10px;
+    spacing: 6px;
     Text {
         text: root.label;
         color: root.accent;
@@ -116,20 +212,65 @@ component Chip inherits TouchArea {
     callback pick();
     clicked => { root.pick(); }
     Rectangle {
-        height: 30px;
-        border-radius: 6px;
+        height: 24px;
+        border-radius: 5px;
         background: root.lit ? #2f8cff : (root.active ? #1a3d66 : #151922);
         border-width: 1px;
         border-color: root.lit || root.active ? #5eb0ff : #2a3344;
         HorizontalLayout {
-            padding-left: 10px; padding-right: 10px;
+            padding-left: 8px; padding-right: 8px;
             Text {
                 text: root.label;
                 color: root.lit || root.active ? #f0f4fa : #9aa3b5;
-                font-size: 12px; font-weight: 600;
+                font-size: 11px; font-weight: 600;
                 vertical-alignment: center;
             }
         }
+    }
+}
+
+component SideProfile inherits TouchArea {
+    in property <string> label;
+    in property <bool> active;
+    callback pick();
+    clicked => { root.pick(); }
+    height: 26px;
+    Rectangle {
+        width: 100%; height: 100%;
+        border-radius: 4px;
+        background: root.active ? #1a3d66 : transparent;
+        border-width: root.active ? 1px : 0px; border-color: #2f8cff;
+        Text {
+            text: root.label;
+            color: root.active ? #c8e6ff : #9aa3b5;
+            font-size: 12px;
+            vertical-alignment: center;
+            x: 8px;
+        }
+    }
+}
+
+component TabLabel inherits TouchArea {
+    in property <string> label;
+    in property <bool> active;
+    callback pick();
+    clicked => { root.pick(); }
+    height: 26px;
+    vertical-stretch: 0;
+    HorizontalLayout {
+        padding-left: 8px; padding-right: 8px;
+        Text {
+            text: root.label;
+            color: root.active ? #f0f4fa : #7a8499;
+            font-size: 12px; font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+    // underline at bottom of the fixed 26px strip
+    Rectangle {
+        y: parent.height - 2px;
+        width: 100%; height: 2px;
+        background: root.active ? #2f8cff : transparent;
     }
 }
 
@@ -180,16 +321,33 @@ component PadHotspot inherits TouchArea {
 
 export component AppWindow inherits Window {
     title: "Flydigi Space Station";
-    preferred-width: 1280px;
-    preferred-height: 860px;
+    preferred-width: 1180px;
+    preferred-height: 820px;
+    min-width: 960px;
+    min-height: 720px;
     background: #0a0c12;
+
+    // Settings column can use two panes when the window is wide enough.
+    property <bool> settings-wide: root.width >= 1100px;
 
     in-out property <DeviceInfo> device: {
         connected: false, name: "Vader 4 Pro", firmware: "—", battery: 0, transport: "",
+        device-code: "f4", support-adapt-trigger: false,
     };
     in-out property <int> tab: 0;
+    // One ScrollView wraps every settings tab — reset offset on switch or a short
+    // tab keeps you scrolled into empty space after leaving Common.
+    changed tab => {
+        settings-scroll.content-y = 0;
+        settings-scroll.content-x = 0;
+    }
     in-out property <int> profile-slot: 0;
+    in-out property <[string]> host-profiles: [];
+    in-out property <int> host-profile-index: 0;
     in-out property <string> status: "";
+    in-out property <bool> fw-update-available: false;
+    in-out property <string> fw-update-version: "";
+    in-out property <string> fw-update-label: "";
     in-out property <string> pressed-label: "";
     in-out property <LedInfo> led: { mode: 5, r: 0, g: 140, b: 255, brightness: 50, speed: 50 };
     in-out property <CurveInfo> left-stick: { curve-type: 0, zero: 0, p0x: 63, p0y: 63, p1x: 127, p1y: 127, end: 127, scale: 100 };
@@ -199,10 +357,17 @@ export component AppWindow inherits Window {
     in-out property <int> joy-preset: 0;
     in-out property <bool> grip-on: true;
     in-out property <float> grip-scale: 100;
+    // SS return-rate byte: 1=1000, 2=500, 4=250, 8=125
+    in-out property <int> report-rate: 1;
+    // Idle sleep minutes: 1 / 5 / 15 / 60 / 180 / 0=never
+    in-out property <int> sleep-minutes: 15;
     in-out property <int> joy-side: 0;
     in-out property <int> trig-side: 0;
     in-out property <bool> trig-motor-on: true;
     in-out property <float> trig-motor-scale: 100;
+    // SS Trigger Amplitude (LineGear min/max) — synced L/R like Space Station.
+    in-out property <float> trig-amp-min: 30;
+    in-out property <float> trig-amp-max: 80;
     in-out property <int> trig-adapt-mode: 0;
     in-out property <int> gyro-map: 0;
     in-out property <float> gyro-sens: 63;
@@ -219,6 +384,18 @@ export component AppWindow inherits Window {
     in-out property <string> selected-map: "(native)";
     in-out property <int> remap-target: 0;
     in-out property <bool> remap-turbo: false;
+    // 0=pad remap, 1=host keyboard, 2=host combo, 3=host macro, 4=onboard macro
+    in-out property <int> host-action-mode: 0;
+    in-out property <string> host-key-a: "KEY_A";
+    in-out property <string> host-key-b: "";
+    in-out property <float> host-macro-hold-ms: 50;
+    in-out property <float> host-macro-delay-ms: 50;
+    in-out property <int> onboard-macro-target: 4;
+    in-out property <float> onboard-macro-hold-ms: 80;
+    in-out property <[string]> host-key-choices: [];
+    in-out property <bool> trigger-jitter: true;
+    in-out property <bool> joy-auto-correct: true;
+    in-out property <bool> js-rebounce: false;
     in-out property <[string]> macro-rows: [];
     in-out property <[string]> key-targets: [
         "UP", "RIGHT", "DOWN", "LEFT", "A", "B", "SELECT", "X", "Y", "START",
@@ -232,101 +409,129 @@ export component AppWindow inherits Window {
     callback apply-gyro();
     callback apply-led();
     callback apply-keys();
+    callback apply-host-action();
+    callback clear-host-action();
+    callback apply-onboard-macro();
+    callback clear-onboard-macro();
+    callback reset-all-mapping();
+    callback open-manual();
+    callback apply-report-rate();
+    callback apply-sleep-time();
+    callback apply-func-flags();
+    callback joystick-reset();
     callback rumble-test();
-    callback firmware-check();
+    callback firmware-install();
     callback select-key(string, int);
     callback switch-profile(int);
+    callback save-host-profile();
+    callback load-host-profile();
+    callback refresh-host-profiles();
 
     HorizontalLayout {
+        // Fill the window explicitly so height-based pad sizing is not a cycle.
+        x: 0; y: 0;
+        width: 100%; height: 100%;
         spacing: 0;
 
         Rectangle {
-            width: 208px;
+            width: 186px;
             background: #10131a;
             VerticalLayout {
-                padding: 16px;
-                spacing: 12px;
+                padding: 10px;
+                spacing: 6px;
 
                 HorizontalLayout {
-                    spacing: 10px;
+                    spacing: 8px;
                     Rectangle {
-                        width: 28px; height: 28px; border-radius: 6px; background: #1a3d66;
+                        width: 22px; height: 22px; border-radius: 5px; background: #1a3d66;
                         Text {
-                            text: "V"; color: #5eb0ff; font-size: 16px; font-weight: 800;
+                            text: "V"; color: #5eb0ff; font-size: 13px; font-weight: 800;
                             horizontal-alignment: center; vertical-alignment: center;
                         }
                     }
                     Text {
-                        text: "Space Station"; color: #e8eef8; font-size: 15px; font-weight: 700;
+                        text: "Space Station"; color: #e8eef8; font-size: 13px; font-weight: 700;
                         vertical-alignment: center;
                     }
                 }
 
-                Text { text: "My Device"; color: #6b7385; font-size: 11px; font-weight: 600; }
+                // Fixed-height multiline card — don't let wrap/stretch blow it up.
                 Rectangle {
-                    background: #151922; border-radius: 8px; border-width: 1px; border-color: #222836;
+                    height: 52px;
+                    vertical-stretch: 0;
+                    background: #151922; border-radius: 5px; border-width: 1px; border-color: #222836;
                     VerticalLayout {
-                        padding: 10px; spacing: 4px;
-                        Text { text: root.device.name; color: #f0f4fa; font-size: 13px; font-weight: 600; }
+                        padding-left: 7px; padding-right: 7px; padding-top: 5px; padding-bottom: 5px;
+                        spacing: 1px;
+                        Text {
+                            text: root.device.name;
+                            color: #f0f4fa; font-size: 11px; font-weight: 600;
+                            overflow: elide;
+                        }
                         Text {
                             text: root.device.connected
-                                ? "fw \{root.device.firmware}  ·  \{root.device.transport}"
+                                ? "fw \{root.device.firmware} · \{root.device.transport} · \{root.device.battery}%"
                                 : "waiting…";
-                            color: #7a8499; font-size: 11px;
+                            color: #7a8499; font-size: 10px;
+                            overflow: elide;
                         }
                         Rectangle {
-                            height: 6px; border-radius: 3px; background: #1c2230;
+                            height: 3px; border-radius: 1.5px; background: #1c2230;
+                            vertical-stretch: 0;
                             Rectangle {
                                 width: parent.width * root.device.battery / 100;
-                                height: 100%; border-radius: 3px;
+                                height: 100%; border-radius: 1.5px;
                                 background: root.device.battery > 25 ? #3dff9a : #ffb020;
                             }
                         }
                     }
                 }
 
-                Text { text: "Onboard config"; color: #6b7385; font-size: 11px; font-weight: 600; }
-                TouchArea {
-                    clicked => { root.switch-profile(0); }
-                    Rectangle {
-                        height: 34px; border-radius: 6px;
-                        background: root.profile-slot == 0 ? #1a3d66 : transparent;
-                        border-width: root.profile-slot == 0 ? 1px : 0px; border-color: #2f8cff;
-                        Text { text: "General Gaming"; color: root.profile-slot == 0 ? #c8e6ff : #9aa3b5; font-size: 13px; vertical-alignment: center; x: 10px; }
-                    }
+                Text { text: "Onboard config"; color: #6b7385; font-size: 10px; font-weight: 600; }
+                VerticalLayout {
+                    spacing: 1px;
+                    SideProfile { label: "General Gaming"; active: root.profile-slot == 0; pick => { root.switch-profile(0); } }
+                    SideProfile { label: "Shooter Game"; active: root.profile-slot == 1; pick => { root.switch-profile(1); } }
+                    SideProfile { label: "Fighting Game"; active: root.profile-slot == 2; pick => { root.switch-profile(2); } }
+                    SideProfile { label: "Racing Game"; active: root.profile-slot == 3; pick => { root.switch-profile(3); } }
                 }
-                TouchArea {
-                    clicked => { root.switch-profile(1); }
-                    Rectangle {
-                        height: 34px; border-radius: 6px;
-                        background: root.profile-slot == 1 ? #1a3d66 : transparent;
-                        border-width: root.profile-slot == 1 ? 1px : 0px; border-color: #2f8cff;
-                        Text { text: "Shooter Game"; color: root.profile-slot == 1 ? #c8e6ff : #9aa3b5; font-size: 13px; vertical-alignment: center; x: 10px; }
-                    }
+
+                Text { text: "Host profiles"; color: #6b7385; font-size: 10px; font-weight: 600; }
+                if root.host-profiles.length == 0: Text {
+                    text: "None saved yet"; color: #5a6478; font-size: 10px;
                 }
-                TouchArea {
-                    clicked => { root.switch-profile(2); }
-                    Rectangle {
-                        height: 34px; border-radius: 6px;
-                        background: root.profile-slot == 2 ? #1a3d66 : transparent;
-                        border-width: root.profile-slot == 2 ? 1px : 0px; border-color: #2f8cff;
-                        Text { text: "Fighting Game"; color: root.profile-slot == 2 ? #c8e6ff : #9aa3b5; font-size: 13px; vertical-alignment: center; x: 10px; }
-                    }
+                if root.host-profiles.length > 0: SsComboBox {
+                    model: root.host-profiles;
+                    current-index <=> root.host-profile-index;
                 }
-                TouchArea {
-                    clicked => { root.switch-profile(3); }
-                    Rectangle {
-                        height: 34px; border-radius: 6px;
-                        background: root.profile-slot == 3 ? #1a3d66 : transparent;
-                        border-width: root.profile-slot == 3 ? 1px : 0px; border-color: #2f8cff;
-                        Text { text: "Racing Game"; color: root.profile-slot == 3 ? #c8e6ff : #9aa3b5; font-size: 13px; vertical-alignment: center; x: 10px; }
-                    }
+                SsButton { text: "Save to host"; clicked => { root.save-host-profile(); } }
+                SsButton {
+                    text: "Load into slot";
+                    enabled: root.host-profiles.length > 0;
+                    clicked => { root.load-host-profile(); }
                 }
 
                 Rectangle { vertical-stretch: 1; }
+                if root.fw-update-available: Rectangle {
+                    background: #151922; border-radius: 5px; border-width: 1px; border-color: #2a3344;
+                    VerticalLayout {
+                        padding: 7px; spacing: 5px;
+                        Text {
+                            text: "Firmware \{root.fw-update-version}";
+                            color: #e8eef8; font-size: 11px; font-weight: 600;
+                        }
+                        Text {
+                            text: root.fw-update-label;
+                            color: #7a8499; font-size: 10px; wrap: word-wrap;
+                        }
+                        SsButton {
+                            text: "Install update";
+                            clicked => { root.firmware-install(); }
+                        }
+                    }
+                }
                 Text { text: root.status; color: #5a6478; font-size: 10px; wrap: word-wrap; }
-                Button { text: "Check firmware"; clicked => { root.firmware-check(); } }
-                Button { text: "Refresh"; clicked => { root.refresh(); } }
+                SsButton { text: "Refresh"; clicked => { root.refresh(); } }
             }
         }
 
@@ -334,18 +539,13 @@ export component AppWindow inherits Window {
             spacing: 0;
 
             Rectangle {
+                // Same fill as the window — no nested “card” behind the wireframe.
                 background: #0a0c12;
-                min-height: 400px;
-                vertical-stretch: 1;
+                height: 392px;
+                vertical-stretch: 0;
 
                 property <length> sx: (parent.width - 457px) / 2;
-                property <length> sy: 12px;
-
-                Rectangle {
-                    x: (parent.width - 420px) / 2; y: 28px;
-                    width: 420px; height: 220px; border-radius: 110px;
-                    background: #0d1a2e; opacity: 0.45;
-                }
+                property <length> sy: 6px;
 
                 Image {
                     x: parent.sx; y: parent.sy;
@@ -543,14 +743,14 @@ export component AppWindow inherits Window {
                 }
 
                 Text {
-                    x: 20px; y: parent.height - 28px;
+                    x: 16px; y: parent.height - 22px;
                     text: root.pressed-label == "" ? "press buttons to test" : "pressed: \{root.pressed-label}";
                     color: root.pressed-label == "" ? #3a4250 : #5eb0ff;
-                    font-size: 12px; font-weight: 600;
+                    font-size: 11px; font-weight: 600;
                 }
 
-                Button {
-                    x: parent.width - 110px; y: 16px; width: 88px;
+                SsButton {
+                    x: parent.width - 96px; y: 10px; width: 80px;
                     text: "Test";
                     clicked => { root.rumble-test(); }
                 }
@@ -559,70 +759,50 @@ export component AppWindow inherits Window {
             Rectangle {
                 background: #10131a;
                 border-width: 1px; border-color: #1a2030;
-                min-height: 300px;
+                vertical-stretch: 1;
+                min-height: 240px;
 
                 VerticalLayout {
                     spacing: 0;
 
                     HorizontalLayout {
-                        padding-left: 20px; padding-top: 12px; spacing: 2px;
-                        TouchArea {
-                            clicked => { root.tab = 0; }
-                            VerticalLayout {
-                                padding-left: 14px; padding-right: 14px; spacing: 6px;
-                                Text { text: "Common"; color: root.tab == 0 ? #f0f4fa : #7a8499; font-size: 13px; font-weight: 600; }
-                                Rectangle { height: 2px; background: root.tab == 0 ? #2f8cff : transparent; }
-                            }
-                        }
-                        TouchArea {
-                            clicked => { root.tab = 1; }
-                            VerticalLayout {
-                                padding-left: 14px; padding-right: 14px; spacing: 6px;
-                                Text { text: "Button"; color: root.tab == 1 ? #f0f4fa : #7a8499; font-size: 13px; font-weight: 600; }
-                                Rectangle { height: 2px; background: root.tab == 1 ? #2f8cff : transparent; }
-                            }
-                        }
-                        TouchArea {
-                            clicked => { root.tab = 2; }
-                            VerticalLayout {
-                                padding-left: 14px; padding-right: 14px; spacing: 6px;
-                                Text { text: "Joystick"; color: root.tab == 2 ? #f0f4fa : #7a8499; font-size: 13px; font-weight: 600; }
-                                Rectangle { height: 2px; background: root.tab == 2 ? #2f8cff : transparent; }
-                            }
-                        }
-                        TouchArea {
-                            clicked => { root.tab = 3; }
-                            VerticalLayout {
-                                padding-left: 14px; padding-right: 14px; spacing: 6px;
-                                Text { text: "Gyro"; color: root.tab == 3 ? #f0f4fa : #7a8499; font-size: 13px; font-weight: 600; }
-                                Rectangle { height: 2px; background: root.tab == 3 ? #2f8cff : transparent; }
-                            }
-                        }
-                        TouchArea {
-                            clicked => { root.tab = 4; }
-                            VerticalLayout {
-                                padding-left: 14px; padding-right: 14px; spacing: 6px;
-                                Text { text: "Trigger"; color: root.tab == 4 ? #f0f4fa : #7a8499; font-size: 13px; font-weight: 600; }
-                                Rectangle { height: 2px; background: root.tab == 4 ? #2f8cff : transparent; }
-                            }
-                        }
+                        height: 26px;
+                        vertical-stretch: 0;
+                        padding-left: 8px; spacing: 0;
+                        TabLabel { label: "Common"; active: root.tab == 0; pick => { root.tab = 0; } }
+                        TabLabel { label: "Button"; active: root.tab == 1; pick => { root.tab = 1; } }
+                        TabLabel { label: "Joystick"; active: root.tab == 2; pick => { root.tab = 2; } }
+                        TabLabel { label: "Gyro"; active: root.tab == 3; pick => { root.tab = 3; } }
+                        TabLabel { label: "Trigger"; active: root.tab == 4; pick => { root.tab = 4; } }
                     }
-                    Rectangle { height: 1px; background: #1c2230; }
+                    Rectangle { height: 1px; background: #1c2230; vertical-stretch: 0; }
+
+                    settings-scroll := ScrollView {
+                        vertical-stretch: 1;
+                        content-width: self.visible-width;
+
+                        VerticalLayout {
+                            padding: 12px;
+                            spacing: 10px;
+                            alignment: start;
 
                     if root.tab == 0: VerticalLayout {
-                        padding: 20px; spacing: 14px;
-                        HorizontalLayout {
-                            spacing: 32px;
+                        spacing: 14px;
+                        alignment: start;
+                        vertical-stretch: 0;
+                        // Light + grip side-by-side when wide; stack when narrow.
+                        if root.settings-wide: HorizontalLayout {
+                            spacing: 24px;
                             VerticalLayout {
-                                spacing: 8px; width: 48%;
-                                Text { text: "Light"; color: #e8eef8; font-size: 14px; font-weight: 700; }
+                                spacing: 5px; horizontal-stretch: 1;
+                                Text { text: "Light"; color: #e8eef8; font-size: 13px; font-weight: 700; }
                                 Text { text: "Light mode"; color: #7a8499; font-size: 12px; }
-                                ComboBox {
-                                    model: ["Off", "Flow", "Breathing", "Gradient", "Feedback", "Steady"];
+                                SsComboBox {
+                                    model: ["Close", "Dynamic glow", "Breathing", "Gradient", "Feedback", "Steady"];
                                     current-index: root.led.mode == 6 ? 0 : root.led.mode;
                                     selected(text) => {
-                                        if text == "Off" { root.led.mode = 6; }
-                                        if text == "Flow" { root.led.mode = 1; }
+                                        if text == "Close" { root.led.mode = 6; }
+                                        if text == "Dynamic glow" { root.led.mode = 1; }
                                         if text == "Breathing" { root.led.mode = 2; }
                                         if text == "Gradient" { root.led.mode = 3; }
                                         if text == "Feedback" { root.led.mode = 4; }
@@ -630,13 +810,13 @@ export component AppWindow inherits Window {
                                     }
                                 }
                                 Text { text: "Brightness  \{round(root.led.brightness)}"; color: #7a8499; font-size: 12px; }
-                                Slider { minimum: 0; maximum: 100; value <=> root.led.brightness; }
+                                SsSlider { minimum: 0; maximum: 100; value <=> root.led.brightness; }
                                 Text { text: "Cycle time  \{round(root.led.speed)}"; color: #7a8499; font-size: 12px; }
-                                Slider { minimum: 5; maximum: 100; value <=> root.led.speed; }
+                                SsSlider { minimum: 5; maximum: 100; value <=> root.led.speed; }
                                 HorizontalLayout {
-                                    spacing: 14px;
+                                    spacing: 10px;
                                     Rectangle {
-                                        width: 48px; height: 48px; border-radius: 24px;
+                                        width: 40px; height: 40px; border-radius: 20px;
                                         background: rgb(round(root.led.r), round(root.led.g), round(root.led.b));
                                         border-width: 1px; border-color: #2a3344;
                                     }
@@ -647,36 +827,159 @@ export component AppWindow inherits Window {
                                         ColorChannel { label: "B"; accent: #1e88e5; value <=> root.led.b; }
                                     }
                                 }
-                                Button { text: "Apply light"; clicked => { root.apply-led(); } }
+                                SsButton { text: "Apply light"; clicked => { root.apply-led(); } }
                             }
                             VerticalLayout {
-                                spacing: 10px;
-                                Text { text: "Vibration"; color: #e8eef8; font-size: 14px; font-weight: 700; }
+                                spacing: 5px; horizontal-stretch: 1;
+                                Text { text: "Vibration"; color: #e8eef8; font-size: 13px; font-weight: 700; }
                                 HorizontalLayout {
-                                    spacing: 10px;
-                                    Text { text: "Grip vibration"; color: #c8d0de; font-size: 13px; vertical-alignment: center; }
-                                    Switch { checked <=> root.grip-on; }
+                                    spacing: 8px;
+                                    Text { text: "Grip vibration"; color: #c8d0de; font-size: 12px; vertical-alignment: center; }
+                                    SsSwitch { checked <=> root.grip-on; }
                                 }
                                 Text { text: "Grip intensity  \{round(root.grip-scale)}%"; color: #7a8499; font-size: 12px; }
-                                Slider { minimum: 0; maximum: 100; value <=> root.grip-scale; }
-                                Button { text: "Apply vibration"; clicked => { root.apply-common(); } }
-                                Button { text: "Rumble test"; clicked => { root.rumble-test(); } }
+                                SsSlider { minimum: 0; maximum: 100; value <=> root.grip-scale; }
+                                SsButton { text: "Apply vibration"; clicked => { root.apply-common(); } }
+                                SsButton { text: "Rumble test"; clicked => { root.rumble-test(); } }
                             }
+                        }
+                        if !root.settings-wide: VerticalLayout {
+                            spacing: 12px;
+                            VerticalLayout {
+                                spacing: 5px;
+                                Text { text: "Light"; color: #e8eef8; font-size: 13px; font-weight: 700; }
+                                Text { text: "Light mode"; color: #7a8499; font-size: 12px; }
+                                SsComboBox {
+                                    model: ["Close", "Dynamic glow", "Breathing", "Gradient", "Feedback", "Steady"];
+                                    current-index: root.led.mode == 6 ? 0 : root.led.mode;
+                                    selected(text) => {
+                                        if text == "Close" { root.led.mode = 6; }
+                                        if text == "Dynamic glow" { root.led.mode = 1; }
+                                        if text == "Breathing" { root.led.mode = 2; }
+                                        if text == "Gradient" { root.led.mode = 3; }
+                                        if text == "Feedback" { root.led.mode = 4; }
+                                        if text == "Steady" { root.led.mode = 5; }
+                                    }
+                                }
+                                Text { text: "Brightness  \{round(root.led.brightness)}"; color: #7a8499; font-size: 12px; }
+                                SsSlider { minimum: 0; maximum: 100; value <=> root.led.brightness; }
+                                Text { text: "Cycle time  \{round(root.led.speed)}"; color: #7a8499; font-size: 12px; }
+                                SsSlider { minimum: 5; maximum: 100; value <=> root.led.speed; }
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    Rectangle {
+                                        width: 40px; height: 40px; border-radius: 20px;
+                                        background: rgb(round(root.led.r), round(root.led.g), round(root.led.b));
+                                        border-width: 1px; border-color: #2a3344;
+                                    }
+                                    VerticalLayout {
+                                        spacing: 8px;
+                                        ColorChannel { label: "R"; accent: #e53935; value <=> root.led.r; }
+                                        ColorChannel { label: "G"; accent: #43a047; value <=> root.led.g; }
+                                        ColorChannel { label: "B"; accent: #1e88e5; value <=> root.led.b; }
+                                    }
+                                }
+                                SsButton { text: "Apply light"; clicked => { root.apply-led(); } }
+                            }
+                            VerticalLayout {
+                                spacing: 5px;
+                                Text { text: "Vibration"; color: #e8eef8; font-size: 13px; font-weight: 700; }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text { text: "Grip vibration"; color: #c8d0de; font-size: 12px; vertical-alignment: center; }
+                                    SsSwitch { checked <=> root.grip-on; }
+                                }
+                                SsHintLabel {
+                                    label: "Grip intensity  \{round(root.grip-scale)}%";
+                                    tip: "At 50% vibration intensity, the effect can simulate Xbox vibration.";
+                                }
+                                SsSlider { minimum: 0; maximum: 100; value <=> root.grip-scale; }
+                                SsButton { text: "Apply vibration"; clicked => { root.apply-common(); } }
+                                SsButton { text: "Rumble test"; clicked => { root.rumble-test(); } }
+                            }
+                        }
+                        // Device settings always full-width under light/vibration.
+                        VerticalLayout {
+                            spacing: 5px;
+                            Text { text: "Device"; color: #e8eef8; font-size: 13px; font-weight: 700; }
+                            SsHintLabel {
+                                label: "Report rate";
+                                label-size: 11px;
+                                tip: "Polling rate (Hz) is how many input updates per second the controller sends. Higher rates feel more responsive in precision games; this does not affect battery life.";
+                            }
+                            SsComboBox {
+                                model: ["1000 Hz", "500 Hz", "250 Hz", "125 Hz"];
+                                current-index:
+                                    root.report-rate == 2 ? 1 :
+                                    root.report-rate == 4 ? 2 :
+                                    root.report-rate == 8 ? 3 : 0;
+                                selected(text) => {
+                                    if text == "1000 Hz" { root.report-rate = 1; }
+                                    if text == "500 Hz" { root.report-rate = 2; }
+                                    if text == "250 Hz" { root.report-rate = 4; }
+                                    if text == "125 Hz" { root.report-rate = 8; }
+                                }
+                            }
+                            SsButton { text: "Apply report rate"; clicked => { root.apply-report-rate(); } }
+                            SsHintLabel {
+                                label: "Sleep time";
+                                label-size: 11px;
+                                tip: "If the controller is not used for this period of time, it will enter sleep mode and can be awakened by pressing the home button.";
+                            }
+                            SsComboBox {
+                                model: ["1 min", "5 min", "15 min", "60 min", "180 min", "Never"];
+                                current-index:
+                                    root.sleep-minutes == 1 ? 0 :
+                                    root.sleep-minutes == 5 ? 1 :
+                                    root.sleep-minutes == 15 ? 2 :
+                                    root.sleep-minutes == 60 ? 3 :
+                                    root.sleep-minutes == 180 ? 4 :
+                                    root.sleep-minutes == 0 ? 5 : 2;
+                                selected(text) => {
+                                    if text == "1 min" { root.sleep-minutes = 1; }
+                                    if text == "5 min" { root.sleep-minutes = 5; }
+                                    if text == "15 min" { root.sleep-minutes = 15; }
+                                    if text == "60 min" { root.sleep-minutes = 60; }
+                                    if text == "180 min" { root.sleep-minutes = 180; }
+                                    if text == "Never" { root.sleep-minutes = 0; }
+                                }
+                            }
+                            SsButton { text: "Apply sleep time"; clicked => { root.apply-sleep-time(); } }
+                            Text { text: "Stick helpers"; color: #e8eef8; font-size: 13px; font-weight: 700; }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text { text: "Trigger debounce"; color: #c8d0de; font-size: 12px; vertical-alignment: center; }
+                                SsSwitch { checked <=> root.trigger-jitter; }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text { text: "Stick auto-calib"; color: #c8d0de; font-size: 12px; vertical-alignment: center; }
+                                SsSwitch { checked <=> root.joy-auto-correct; }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text { text: "Stick rebound"; color: #c8d0de; font-size: 12px; vertical-alignment: center; }
+                                SsSwitch { checked <=> root.js-rebounce; }
+                            }
+                            SsButton { text: "Apply stick helpers"; clicked => { root.apply-func-flags(); } }
+                            SsButton { text: "Calibrate sticks"; clicked => { root.joystick-reset(); } }
+                            Text { text: "Help"; color: #e8eef8; font-size: 13px; font-weight: 700; }
+                            SsButton { text: "Open Vader 4 Pro manual"; clicked => { root.open-manual(); } }
                         }
                     }
 
                     // Button tab: pick from pad or chip grid — no overlapping list
                     if root.tab == 1: HorizontalLayout {
-                        padding: 20px; spacing: 28px;
+                        spacing: 16px;
                         VerticalLayout {
-                            spacing: 10px; width: 58%;
+                            spacing: 6px; width: 58%;
                             Text {
-                                text: "Select a button on the controller above, or a chip below.";
-                                color: #7a8499; font-size: 12px;
+                                text: "Select a button on the pad or a chip below.";
+                                color: #7a8499; font-size: 11px;
                             }
-                            Text { text: "Face / bumpers"; color: #6b7385; font-size: 11px; font-weight: 600; }
+                            Text { text: "Face / bumpers"; color: #6b7385; font-size: 10px; font-weight: 600; }
                             HorizontalLayout {
-                                spacing: 6px;
+                                spacing: 4px;
                                 Chip { label: "A"; active: root.selected-key-id == 4; lit: root.live.a; pick => { root.select-key("A", 4); } }
                                 Chip { label: "B"; active: root.selected-key-id == 5; lit: root.live.b; pick => { root.select-key("B", 5); } }
                                 Chip { label: "X"; active: root.selected-key-id == 7; lit: root.live.x; pick => { root.select-key("X", 7); } }
@@ -686,9 +989,9 @@ export component AppWindow inherits Window {
                                 Chip { label: "LT"; active: root.selected-key-id == 12; lit: root.live.lt > 0.05; pick => { root.select-key("LT", 12); } }
                                 Chip { label: "RT"; active: root.selected-key-id == 13; lit: root.live.rt > 0.05; pick => { root.select-key("RT", 13); } }
                             }
-                            Text { text: "D-pad / system"; color: #6b7385; font-size: 11px; font-weight: 600; }
+                            Text { text: "D-pad / system"; color: #6b7385; font-size: 10px; font-weight: 600; }
                             HorizontalLayout {
-                                spacing: 6px;
+                                spacing: 4px;
                                 Chip { label: "↑"; active: root.selected-key-id == 0; lit: root.live.up; pick => { root.select-key("UP", 0); } }
                                 Chip { label: "→"; active: root.selected-key-id == 1; lit: root.live.right; pick => { root.select-key("RIGHT", 1); } }
                                 Chip { label: "↓"; active: root.selected-key-id == 2; lit: root.live.down; pick => { root.select-key("DOWN", 2); } }
@@ -700,9 +1003,9 @@ export component AppWindow inherits Window {
                                 Chip { label: "Fn"; active: root.selected-key-id == 24; lit: root.live.fn-btn; pick => { root.select-key("FN", 24); } }
                                 Chip { label: "Home"; active: root.selected-key-id == 27; lit: root.live.home; pick => { root.select-key("HOME", 27); } }
                             }
-                            Text { text: "Rear / sticks"; color: #6b7385; font-size: 11px; font-weight: 600; }
+                            Text { text: "Rear / sticks"; color: #6b7385; font-size: 10px; font-weight: 600; }
                             HorizontalLayout {
-                                spacing: 6px;
+                                spacing: 4px;
                                 Chip { label: "M1"; active: root.selected-key-id == 18; lit: root.live.m1; pick => { root.select-key("M1", 18); } }
                                 Chip { label: "M2"; active: root.selected-key-id == 19; lit: root.live.m2; pick => { root.select-key("M2", 19); } }
                                 Chip { label: "M3"; active: root.selected-key-id == 20; lit: root.live.m3; pick => { root.select-key("M3", 20); } }
@@ -719,72 +1022,144 @@ export component AppWindow inherits Window {
                             }
                         }
                         VerticalLayout {
-                            spacing: 10px;
+                            spacing: 6px;
                             Text {
                                 text: root.selected-key == "" ? "No button selected" : "Remap  \{root.selected-key}";
-                                color: #e8eef8; font-size: 14px; font-weight: 600;
+                                color: #e8eef8; font-size: 13px; font-weight: 600;
                             }
                             Text {
                                 text: root.selected-key == "" ? "" : "Current: \{root.selected-map}";
-                                color: #7a8499; font-size: 12px;
+                                color: #7a8499; font-size: 11px;
                             }
-                            Text { text: "Map to"; color: #7a8499; font-size: 12px; }
-                            ComboBox {
-                                model: root.key-targets;
-                                current-index <=> root.remap-target;
+                            Text { text: "Binding"; color: #7a8499; font-size: 11px; }
+                            SsComboBox {
+                                model: ["Pad button", "Host keyboard", "Host combo", "Host macro", "Onboard macro"];
+                                current-index <=> root.host-action-mode;
                             }
-                            HorizontalLayout {
-                                spacing: 10px;
-                                Text { text: "Turbo"; color: #c8d0de; font-size: 13px; vertical-alignment: center; }
-                                Switch { checked <=> root.remap-turbo; }
+                            if root.host-action-mode == 0: VerticalLayout {
+                                spacing: 6px;
+                                Text { text: "Map to"; color: #7a8499; font-size: 11px; }
+                                SsComboBox {
+                                    model: root.key-targets;
+                                    current-index <=> root.remap-target;
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text { text: "Turbo"; color: #c8d0de; font-size: 12px; vertical-alignment: center; }
+                                    SsSwitch { checked <=> root.remap-turbo; }
+                                }
+                                SsButton {
+                                    text: "Apply + save";
+                                    enabled: root.selected-key-id >= 0;
+                                    clicked => { root.apply-keys(); }
+                                }
                             }
-                            Button {
-                                text: "Apply + save";
-                                enabled: root.selected-key-id >= 0;
-                                clicked => { root.apply-keys(); }
+                            if root.host-action-mode >= 1 && root.host-action-mode <= 3: VerticalLayout {
+                                spacing: 6px;
+                                Text { text: "Key"; color: #7a8499; font-size: 11px; }
+                                SsComboBox {
+                                    model: root.host-key-choices;
+                                    current-index: 0;
+                                    selected(text) => { root.host-key-a = text; }
+                                }
+                                if root.host-action-mode == 2: VerticalLayout {
+                                    spacing: 4px;
+                                    Text { text: "Modifier"; color: #7a8499; font-size: 11px; }
+                                    SsComboBox {
+                                        model: ["", "KEY_LEFTCTRL", "KEY_LEFTSHIFT", "KEY_LEFTALT", "KEY_LEFTMETA"];
+                                        selected(text) => { root.host-key-b = text; }
+                                    }
+                                }
+                                if root.host-action-mode == 3: VerticalLayout {
+                                    spacing: 4px;
+                                    Text { text: "Hold ms  \{round(root.host-macro-hold-ms)}"; color: #7a8499; font-size: 11px; }
+                                    SsSlider { minimum: 10; maximum: 500; value <=> root.host-macro-hold-ms; }
+                                    Text { text: "Delay ms  \{round(root.host-macro-delay-ms)}"; color: #7a8499; font-size: 11px; }
+                                    SsSlider { minimum: 0; maximum: 500; value <=> root.host-macro-delay-ms; }
+                                }
+                                SsButton {
+                                    text: "Apply host binding";
+                                    enabled: root.selected-key-id >= 0;
+                                    clicked => { root.apply-host-action(); }
+                                }
+                                SsButton {
+                                    text: "Clear host binding";
+                                    enabled: root.selected-key-id >= 0;
+                                    clicked => { root.clear-host-action(); }
+                                }
                             }
-                            Button {
+                            if root.host-action-mode == 4: VerticalLayout {
+                                spacing: 6px;
+                                Text {
+                                    text: "Plays a pad button press/release on the selected key (onboard, max 5 macros).";
+                                    color: #7a8499; font-size: 11px; wrap: word-wrap;
+                                }
+                                Text { text: "Emit pad button"; color: #7a8499; font-size: 11px; }
+                                SsComboBox {
+                                    model: root.key-targets;
+                                    current-index <=> root.onboard-macro-target;
+                                }
+                                Text { text: "Hold ms  \{round(root.onboard-macro-hold-ms)}"; color: #7a8499; font-size: 11px; }
+                                SsSlider { minimum: 16; maximum: 800; value <=> root.onboard-macro-hold-ms; }
+                                SsButton {
+                                    text: "Apply onboard macro";
+                                    enabled: root.selected-key-id >= 0;
+                                    clicked => { root.apply-onboard-macro(); }
+                                }
+                                SsButton {
+                                    text: "Clear this key's onboard macro";
+                                    enabled: root.selected-key-id >= 0;
+                                    clicked => { root.clear-onboard-macro(); }
+                                }
+                            }
+                            SsButton {
                                 text: "Reset to native";
                                 enabled: root.selected-key-id >= 0;
                                 clicked => {
+                                    root.host-action-mode = 0;
                                     root.remap-target = root.selected-key-id;
                                     root.remap-turbo = false;
+                                    root.clear-host-action();
                                     root.apply-keys();
                                 }
+                            }
+                            SsButton {
+                                text: "Reset all mappings";
+                                clicked => { root.reset-all-mapping(); }
                             }
                         }
                     }
 
                     if root.tab == 2: VerticalLayout {
-                        padding: 16px; spacing: 10px;
+                        padding: 10px; spacing: 6px;
                         HorizontalLayout {
-                            spacing: 8px;
+                            spacing: 6px;
                             TouchArea {
                                 clicked => { root.joy-side = 0; }
                                 Rectangle {
-                                    height: 28px; border-radius: 14px;
+                                    height: 24px; border-radius: 12px;
                                     background: root.joy-side == 0 ? #1a3d66 : #151922;
                                     border-width: 1px; border-color: root.joy-side == 0 ? #2f8cff : #222836;
                                     HorizontalLayout {
                                         padding-left: 12px; padding-right: 12px;
-                                        Text { text: "Left joystick"; color: #c8e6ff; font-size: 12px; vertical-alignment: center; }
+                                        Text { text: "Left joystick"; color: #c8e6ff; font-size: 11px; vertical-alignment: center; }
                                     }
                                 }
                             }
                             TouchArea {
                                 clicked => { root.joy-side = 1; }
                                 Rectangle {
-                                    height: 28px; border-radius: 14px;
+                                    height: 24px; border-radius: 12px;
                                     background: root.joy-side == 1 ? #1a3d66 : #151922;
                                     border-width: 1px; border-color: root.joy-side == 1 ? #2f8cff : #222836;
                                     HorizontalLayout {
-                                        padding-left: 12px; padding-right: 12px;
-                                        Text { text: "Right joystick"; color: #c8e6ff; font-size: 12px; vertical-alignment: center; }
+                                        padding-left: 10px; padding-right: 10px;
+                                        Text { text: "Right joystick"; color: #c8e6ff; font-size: 11px; vertical-alignment: center; }
                                     }
                                 }
                             }
                         }
-                        Text { text: "Sensitivity curve"; color: #e8eef8; font-size: 13px; font-weight: 600; }
+                        Text { text: "Sensitivity curve"; color: #e8eef8; font-size: 12px; font-weight: 600; }
                         HorizontalLayout {
                             spacing: 4px;
                             TouchArea {
@@ -859,50 +1234,54 @@ export component AppWindow inherits Window {
                             spacing: 20px;
                             VerticalLayout {
                                 spacing: 6px; width: 48%;
-                                Text { text: "Center dead zone"; color: #7a8499; font-size: 11px; }
-                                if root.joy-side == 0: Slider { minimum: 0; maximum: 40; value <=> root.left-stick.zero; }
-                                if root.joy-side == 1: Slider { minimum: 0; maximum: 40; value <=> root.right-stick.zero; }
+                                SsHintLabel {
+                                    label: "Center dead zone";
+                                    label-size: 11px;
+                                    tip: "Center dead zone is the area at the joystick center where movement does not trigger a game response. It helps prevent stick drift.";
+                                }
+                                if root.joy-side == 0: SsSlider { minimum: 0; maximum: 40; value <=> root.left-stick.zero; }
+                                if root.joy-side == 1: SsSlider { minimum: 0; maximum: 40; value <=> root.right-stick.zero; }
                                 Text { text: "Edge / outer"; color: #7a8499; font-size: 11px; }
-                                if root.joy-side == 0: Slider { minimum: 1; maximum: 127; value <=> root.left-stick.end; }
-                                if root.joy-side == 1: Slider { minimum: 1; maximum: 127; value <=> root.right-stick.end; }
+                                if root.joy-side == 0: SsSlider { minimum: 1; maximum: 127; value <=> root.left-stick.end; }
+                                if root.joy-side == 1: SsSlider { minimum: 1; maximum: 127; value <=> root.right-stick.end; }
                             }
                             VerticalLayout {
                                 spacing: 4px;
                                 Text { text: "Point 1 (x/y)"; color: #7a8499; font-size: 11px; }
-                                if root.joy-side == 0: Slider { minimum: 0; maximum: 127; value <=> root.left-stick.p0x; changed(v) => { root.joy-preset = 3; } }
-                                if root.joy-side == 0: Slider { minimum: 0; maximum: 127; value <=> root.left-stick.p0y; changed(v) => { root.joy-preset = 3; } }
-                                if root.joy-side == 1: Slider { minimum: 0; maximum: 127; value <=> root.right-stick.p0x; changed(v) => { root.joy-preset = 3; } }
-                                if root.joy-side == 1: Slider { minimum: 0; maximum: 127; value <=> root.right-stick.p0y; changed(v) => { root.joy-preset = 3; } }
+                                if root.joy-side == 0: SsSlider { minimum: 0; maximum: 127; value <=> root.left-stick.p0x; changed(v) => { root.joy-preset = 3; } }
+                                if root.joy-side == 0: SsSlider { minimum: 0; maximum: 127; value <=> root.left-stick.p0y; changed(v) => { root.joy-preset = 3; } }
+                                if root.joy-side == 1: SsSlider { minimum: 0; maximum: 127; value <=> root.right-stick.p0x; changed(v) => { root.joy-preset = 3; } }
+                                if root.joy-side == 1: SsSlider { minimum: 0; maximum: 127; value <=> root.right-stick.p0y; changed(v) => { root.joy-preset = 3; } }
                                 Text { text: "Point 2 (x/y)"; color: #7a8499; font-size: 11px; }
-                                if root.joy-side == 0: Slider { minimum: 0; maximum: 127; value <=> root.left-stick.p1x; changed(v) => { root.joy-preset = 3; } }
-                                if root.joy-side == 0: Slider { minimum: 0; maximum: 127; value <=> root.left-stick.p1y; changed(v) => { root.joy-preset = 3; } }
-                                if root.joy-side == 1: Slider { minimum: 0; maximum: 127; value <=> root.right-stick.p1x; changed(v) => { root.joy-preset = 3; } }
-                                if root.joy-side == 1: Slider { minimum: 0; maximum: 127; value <=> root.right-stick.p1y; changed(v) => { root.joy-preset = 3; } }
+                                if root.joy-side == 0: SsSlider { minimum: 0; maximum: 127; value <=> root.left-stick.p1x; changed(v) => { root.joy-preset = 3; } }
+                                if root.joy-side == 0: SsSlider { minimum: 0; maximum: 127; value <=> root.left-stick.p1y; changed(v) => { root.joy-preset = 3; } }
+                                if root.joy-side == 1: SsSlider { minimum: 0; maximum: 127; value <=> root.right-stick.p1x; changed(v) => { root.joy-preset = 3; } }
+                                if root.joy-side == 1: SsSlider { minimum: 0; maximum: 127; value <=> root.right-stick.p1y; changed(v) => { root.joy-preset = 3; } }
                             }
                         }
-                        Button { text: "Apply + save"; clicked => { root.apply-joystick(); } }
+                        SsButton { text: "Apply + save"; clicked => { root.apply-joystick(); } }
                     }
 
                     if root.tab == 3: VerticalLayout {
-                        padding: 20px; spacing: 12px;
-                        Text { text: "Mapping to"; color: #7a8499; font-size: 12px; }
-                        ComboBox {
+                        padding: 10px; spacing: 6px;
+                        Text { text: "Mapping to"; color: #7a8499; font-size: 11px; }
+                        SsComboBox {
                             model: ["Close", "Left stick", "Right stick", "Mouse (host)"];
                             current-index <=> root.gyro-map;
                         }
                         Text { text: "Sensitivity  \{round(root.gyro-sens)}"; color: #7a8499; font-size: 12px; }
-                        Slider { minimum: 1; maximum: 127; value <=> root.gyro-sens; }
-                        Button { text: "Apply + save"; clicked => { root.apply-gyro(); } }
+                        SsSlider { minimum: 1; maximum: 127; value <=> root.gyro-sens; }
+                        SsButton { text: "Apply + save"; clicked => { root.apply-gyro(); } }
                     }
 
                     if root.tab == 4: VerticalLayout {
-                        padding: 20px; spacing: 12px;
+                        padding: 10px; spacing: 6px;
                         HorizontalLayout {
-                            spacing: 8px;
+                            spacing: 6px;
                             TouchArea {
                                 clicked => { root.trig-side = 0; }
                                 Rectangle {
-                                    height: 32px; border-radius: 16px;
+                                    height: 24px; border-radius: 12px;
                                     background: root.trig-side == 0 ? #1a3d66 : #151922;
                                     border-width: 1px; border-color: root.trig-side == 0 ? #2f8cff : #222836;
                                     HorizontalLayout {
@@ -914,7 +1293,7 @@ export component AppWindow inherits Window {
                             TouchArea {
                                 clicked => { root.trig-side = 1; }
                                 Rectangle {
-                                    height: 32px; border-radius: 16px;
+                                    height: 24px; border-radius: 12px;
                                     background: root.trig-side == 1 ? #1a3d66 : #151922;
                                     border-width: 1px; border-color: root.trig-side == 1 ? #2f8cff : #222836;
                                     HorizontalLayout {
@@ -924,26 +1303,58 @@ export component AppWindow inherits Window {
                                 }
                             }
                         }
-                        Text { text: "Stroke / dead zone"; color: #7a8499; font-size: 12px; }
-                        if root.trig-side == 0: Slider { minimum: 0; maximum: 100; value <=> root.left-trigger.zero; }
-                        if root.trig-side == 1: Slider { minimum: 0; maximum: 100; value <=> root.right-trigger.zero; }
-                        Text { text: "End point"; color: #7a8499; font-size: 12px; }
-                        if root.trig-side == 0: Slider { minimum: 1; maximum: 255; value <=> root.left-trigger.end; }
-                        if root.trig-side == 1: Slider { minimum: 1; maximum: 255; value <=> root.right-trigger.end; }
-                        Text { text: "Trigger vibration"; color: #e8eef8; font-size: 13px; font-weight: 600; }
                         HorizontalLayout {
                             spacing: 10px;
-                            Text { text: "Motor"; color: #c8d0de; font-size: 13px; vertical-alignment: center; }
-                            Switch { checked <=> root.trig-motor-on; }
+                            alignment: start;
+                            SsHintLabel {
+                                label: "Trigger Vibration Switch";
+                                label-color: #c8d0de;
+                                label-size: 13px;
+                                tip: "Trigger Vibration Switch affects both left and right triggers.";
+                            }
+                            SsSwitch { checked <=> root.trig-motor-on; }
                         }
-                        Text { text: "Intensity  \{round(root.trig-motor-scale)}%"; color: #7a8499; font-size: 12px; }
-                        Slider { minimum: 0; maximum: 100; value <=> root.trig-motor-scale; }
-                        Text { text: "Adaptive mode"; color: #e8eef8; font-size: 13px; font-weight: 600; }
-                        ComboBox {
-                            model: ["Off / manual", "Vibration bind", "Mixed", "Mode 3", "Mode 4"];
-                            current-index <=> root.trig-adapt-mode;
+                        SsHintLabel {
+                            label: "Stroke Setting";
+                            label-color: #e8eef8;
+                            label-size: 13px;
+                            label-weight: 600;
+                            tip: "Sets the physical actuation range of the triggers without affecting the upper and lower limits of the trigger data in-game.";
                         }
-                        Button { text: "Apply + save"; clicked => { root.apply-trigger(); } }
+                        Text { text: "Start  \{round(root.trig-side == 0 ? root.left-trigger.zero : root.right-trigger.zero)}"; color: #7a8499; font-size: 12px; }
+                        if root.trig-side == 0: SsSlider { minimum: 0; maximum: 255; value <=> root.left-trigger.zero; }
+                        if root.trig-side == 1: SsSlider { minimum: 0; maximum: 255; value <=> root.right-trigger.zero; }
+                        Text { text: "End  \{round(root.trig-side == 0 ? root.left-trigger.end : root.right-trigger.end)}"; color: #7a8499; font-size: 12px; }
+                        if root.trig-side == 0: SsSlider { minimum: 0; maximum: 255; value <=> root.left-trigger.end; }
+                        if root.trig-side == 1: SsSlider { minimum: 0; maximum: 255; value <=> root.right-trigger.end; }
+                        SsHintLabel {
+                            label: "Vibration Intensity  \{round(root.trig-motor-scale)}%";
+                            tip: "Adjusting one trigger syncs the other's vibration intensity.";
+                        }
+                        SsSlider { minimum: 1; maximum: 100; value <=> root.trig-motor-scale; }
+                        SsHintLabel {
+                            label: "Trigger Amplitude";
+                            label-color: #e8eef8;
+                            label-size: 13px;
+                            label-weight: 600;
+                            tip: "Sets the minimum and maximum range for trigger vibration intensity. The set range represents the amplitude range of the trigger. Adjusting one trigger syncs the other.";
+                        }
+                        Text { text: "Min  \{round(root.trig-amp-min)}"; color: #7a8499; font-size: 12px; }
+                        SsSlider { minimum: 1; maximum: 100; value <=> root.trig-amp-min; }
+                        Text { text: "Max  \{round(root.trig-amp-max)}"; color: #7a8499; font-size: 12px; }
+                        SsSlider { minimum: 1; maximum: 100; value <=> root.trig-amp-max; }
+                        if root.device.support-adapt-trigger: VerticalLayout {
+                            spacing: 6px;
+                            Text { text: "Adaptive mode"; color: #e8eef8; font-size: 13px; font-weight: 600; }
+                            SsComboBox {
+                                model: ["General", "Racing", "Sniper", "Recoil", "Trigger lock", "Vibration"];
+                                current-index <=> root.trig-adapt-mode;
+                            }
+                        }
+                        SsButton { text: "Apply + save"; clicked => { root.apply-trigger(); } }
+                        SsButton { text: "Rumble / handle test"; clicked => { root.rumble-test(); } }
+                    }
+                        }
                     }
                 }
             }

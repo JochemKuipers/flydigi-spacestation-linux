@@ -30,12 +30,17 @@ impl GyroMouse {
         Ok(Self {
             dev,
             sens: 0.02,
-            deadzone: 80,
+            // Resting noise is ~0–5; 80 blocked weak tilts. Motion blob `zero` is 0–50.
+            deadzone: 40,
         })
     }
 
     pub fn set_sens(&mut self, sens: f64) {
         self.sens = sens.clamp(0.001, 1.0);
+    }
+
+    pub fn set_deadzone(&mut self, deadzone: i32) {
+        self.deadzone = deadzone.clamp(0, 2000);
     }
 
     pub fn publish(&mut self, gyro: (i16, i16, i16)) -> io::Result<()> {

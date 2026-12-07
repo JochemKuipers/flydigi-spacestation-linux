@@ -3,14 +3,15 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use flydigi_core::config::{self, BLOB_LEN_V13};
+use flydigi_core::config::{self, BLOB_LEN_V13, MOTOR_OFFSET};
 use flydigi_core::dinput;
 use flydigi_core::flash;
 use flydigi_core::led::{self, LedConfig};
 use flydigi_core::parcels::{
     assemble_parcels, expected_from_parcel0, gamepad_config_partial_chunks,
-    gamepad_config_stage_chunks, led_config_write_chunks, parse_config_parcel, parse_led_parcel,
-    parse_write_ack, read_config_cmd, read_led_cmd, CONFIG_PACKAGES_V13, LED_PACKAGES, MAX_PARCEL,
+    gamepad_config_stage_chunks, led_config_partial_chunks, led_config_write_chunks,
+    parse_config_parcel, parse_led_parcel, parse_write_ack, read_config_cmd, read_led_cmd,
+    CONFIG_PACKAGES_V13, LED_PACKAGES, MAX_PARCEL,
 };
 use flydigi_core::report;
 use serde_json::{json, Value};
@@ -98,6 +99,7 @@ fn wait_ack(
     drain_for(device, pad, ACK_TIMEOUT, |data| {
         if let Some((_cmd, ack)) = parse_write_ack(data) {
             let ack = usize::from(ack);
+            // Transfer ordinal (matches LED write + Python write_parcels).
             if ack == expect_i || (expect_i == 0 && ack == 255) {
                 ok = true;
                 return true;
@@ -114,15 +116,16 @@ fn wait_ack(
 
 /// Stage a config blob and optionally SaveFlash.
 ///
-/// When `previous` is set and only a small span changed, uses SS partial flash
-/// (`05 EF` / cmd 239). Otherwise full stage (omit last parcel) like fw 6.9.x.
+/// DInput on fw 6.9.3.3: use full stage (`05 EA` / 234 + parcels, omit last)
+/// then SaveFlash. Partial flash (`05 EF` / 239) ACKs the start but stays
+/// silent on data parcels here — keep the helper for later, do not use yet.
 pub fn write_config(
     device: &mut HidDevice,
     pad: &mut PadUInput,
     data: &[u8],
     config_id: u8,
     save_flash: bool,
-    previous: Option<&[u8]>,
+    _previous: Option<&[u8]>,
 ) -> Result<(), String> {
     if data.len() != BLOB_LEN_V13 {
         return Err(format!(
@@ -130,22 +133,23 @@ pub fn write_config(
             data.len()
         ));
     }
-    let chunks = previous
-        .and_then(|prev| gamepad_config_partial_chunks(data, prev, config_id))
-        .unwrap_or_else(|| gamepad_config_stage_chunks(data, config_id));
-    let partial = chunks.first().is_some_and(|c| c[1] == 239);
-    debug!(partial, parcels = chunks.len(), "config write");
+    let chunks = gamepad_config_stage_chunks(data, config_id);
+    debug!(parcels = chunks.len(), "config write (full stage)");
     for (i, chunk) in chunks.iter().enumerate() {
-        device
-            .write_all(chunk)
-            .map_err(|e| format!("write parcel {i}: {e}"))?;
-        // Start header acks as 255/0; data parcels ack with absolute index (byte 13).
-        let expect = if i == 0 {
-            0
-        } else {
-            usize::from(chunk[13])
-        };
-        wait_ack(device, pad, expect)?;
+        let mut ok = false;
+        for attempt in 0..3 {
+            device
+                .write_all(chunk)
+                .map_err(|e| format!("write parcel {i}: {e}"))?;
+            if wait_ack(device, pad, i).is_ok() {
+                ok = true;
+                break;
+            }
+            debug!(parcel = i, attempt, "config write ACK miss; retry");
+        }
+        if !ok {
+            return Err(format!("config write ACK timeout at parcel {i}"));
+        }
         std::thread::sleep(INTER_PARCEL);
     }
     if save_flash {
@@ -230,24 +234,105 @@ pub fn write_led(
     cfg: &LedConfig,
     config_id: u8,
 ) -> Result<(), String> {
+    write_led_chunks(
+        device,
+        pad,
+        &led_config_write_chunks(&led::encode(cfg), config_id),
+        true,
+    )
+}
+
+/// Partial LED write (cmd 230) — same blob, SS `getStartFlashLEDCommand` framing.
+///
+/// ACKs for 230 are unreliable on this DInput fw; send best-effort then verify
+/// with a follow-up `led_get` when proving effect.
+pub fn write_led_partial(
+    device: &mut HidDevice,
+    pad: &mut PadUInput,
+    cfg: &LedConfig,
+    config_id: u8,
+) -> Result<(), String> {
     let data = led::encode(cfg);
-    let chunks = led_config_write_chunks(&data, config_id);
+    let count = data.len().div_ceil(MAX_PARCEL).max(1) as u8;
+    write_led_chunks(
+        device,
+        pad,
+        &led_config_partial_chunks(&data, config_id, 0, count),
+        false,
+    )
+}
+
+fn write_led_chunks(
+    device: &mut HidDevice,
+    pad: &mut PadUInput,
+    chunks: &[[u8; flydigi_core::parcels::PARCEL_WIRE_LEN]],
+    strict_ack: bool,
+) -> Result<(), String> {
     let last = chunks.len().saturating_sub(1);
     for (i, chunk) in chunks.iter().enumerate() {
         device
             .write_all(chunk)
             .map_err(|e| format!("LED write parcel {i}: {e}"))?;
         if i == last {
-            // Brief drain; do not require ACK on the final parcel.
             drain_for(device, pad, Duration::from_millis(300), |data| {
                 parse_write_ack(data).is_some()
             });
             break;
         }
-        wait_ack(device, pad, i)?;
+        if strict_ack {
+            wait_ack(device, pad, i)?;
+        } else {
+            drain_for(device, pad, Duration::from_millis(40), |data| {
+                parse_write_ack(data).is_some_and(|(_, idx)| usize::from(idx) == i)
+            });
+        }
         std::thread::sleep(INTER_PARCEL);
     }
     Ok(())
+}
+
+/// Probe partial config flash (239): start + first changed parcel; report ACKs.
+///
+/// On fw 6.9.3.3 DInput, start ACK often succeeds then data parcels stay silent.
+pub fn probe_partial_flash(
+    device: &mut HidDevice,
+    pad: &mut PadUInput,
+    blob: &[u8],
+    config_id: u8,
+) -> Result<Value, String> {
+    if blob.len() < MAX_PARCEL * 2 {
+        return Err("blob too short".into());
+    }
+    let mut mutated = blob.to_vec();
+    // Flip one byte in parcel 14 (motor region) then restore via caller.
+    let idx = MOTOR_OFFSET.min(mutated.len() - 1);
+    mutated[idx] = mutated[idx].wrapping_add(1);
+    let Some(chunks) = gamepad_config_partial_chunks(&mutated, blob, config_id) else {
+        return Err("no partial span".into());
+    };
+    let mut acks = Vec::new();
+    for (i, chunk) in chunks.iter().take(2).enumerate() {
+        device
+            .write_all(chunk)
+            .map_err(|e| format!("probe write {i}: {e}"))?;
+        let mut got = None;
+        drain_for(device, pad, Duration::from_millis(400), |data| {
+            if let Some(a) = parse_write_ack(data) {
+                got = Some(a);
+                return true;
+            }
+            false
+        });
+        acks.push(json!({"i": i, "ack": got, "cmd": chunk.get(1).copied()}));
+        std::thread::sleep(INTER_PARCEL);
+    }
+    Ok(json!({
+        "ok": true,
+        "start_cmd": chunks.first().map(|c| c[1]),
+        "parcel_count": chunks.len().saturating_sub(1),
+        "acks": acks,
+        "note": "DInput 6.9.3.3: expect start ACK then silent data — daemon keeps full stage",
+    }))
 }
 
 #[must_use]
@@ -286,33 +371,208 @@ pub fn read_current_slot(device: &mut HidDevice, pad: &mut PadUInput) -> Result<
     found.ok_or_else(|| "current slot timeout".into())
 }
 
-/// Switch onboard profile slot (`05 50 05 cfgId sum`), then re-read config.
+/// Select an onboard profile for runtime apply + edit/save.
 ///
-/// Returns `(active_slot, switch_slot_id, config_blob)`.
+/// Sends SS `GetSwitchConfigCmd` (`05 50 05 <id> <sum>`, 5 B), then polls
+/// `05 EB A0` until the active slot matches (or retries once). Always loads
+/// the selected slot blob via `05 EB <cfgId>` for the UI.
+///
+/// Returns `(edit_slot, reported_active_slot, switch_slot_id, blob)`.
 pub fn switch_slot(
     device: &mut HidDevice,
     pad: &mut PadUInput,
     config_id: u8,
-) -> Result<(u8, u8, Vec<u8>), String> {
+) -> Result<(u8, u8, u8, Vec<u8>), String> {
     if config_id > 3 {
         return Err("onboard slots are 0–3".into());
     }
     let pkt = flash::dinput_switch_config_packet(config_id);
+    let mut applied = false;
+    let mut reported = 0u8;
+    let mut switch_slot = 4u8;
+    for attempt in 0..2 {
+        device
+            .write_all(&pkt)
+            .map_err(|e| format!("switch slot write: {e}"))?;
+        drain_for(device, pad, Duration::from_millis(250), |data| {
+            flash::parse_dinput_switch_ack(data) == Some(true)
+        });
+        for _ in 0..8 {
+            std::thread::sleep(Duration::from_millis(40));
+            if let Ok((slot, sw)) = read_current_slot(device, pad) {
+                reported = slot;
+                switch_slot = sw;
+                if slot == config_id {
+                    applied = true;
+                    break;
+                }
+            }
+        }
+        if applied {
+            break;
+        }
+        if attempt == 0 {
+            tracing::debug!(config_id, reported, "switch_slot: EB A0 mismatch, retry");
+        }
+    }
+    let blob = read_config(device, pad, config_id)?;
+    // Apply can settle during the blob read; refresh EB A0 for the truthful report.
+    if let Ok((slot, sw)) = read_current_slot(device, pad) {
+        reported = slot;
+        switch_slot = sw;
+        applied = slot == config_id;
+    }
+    if !applied {
+        tracing::warn!(
+            config_id,
+            reported,
+            "switch_slot: loaded blob for edit; active slot may not have applied"
+        );
+    }
+    Ok((config_id, reported, switch_slot, blob))
+}
+
+/// Read SS3 AllFuncSetConfig (`05 80 06`).
+pub fn read_func_config(
+    device: &mut HidDevice,
+    pad: &mut PadUInput,
+) -> Result<flydigi_core::func_config::FuncSetConfig, String> {
     device
-        .write_all(&pkt)
-        .map_err(|e| format!("switch slot write: {e}"))?;
-    let mut _acked = false;
+        .write_all(&flydigi_core::func_config::read_all_func_set_cmd())
+        .map_err(|e| format!("func config read: {e}"))?;
+    let mut found = None;
     drain_for(device, pad, Duration::from_millis(900), |data| {
-        if let Some(success) = flash::parse_dinput_switch_ack(data) {
-            _acked = success;
+        if let Some(cfg) = flydigi_core::func_config::parse_func_set_reply(data) {
+            found = Some(cfg);
             return true;
         }
         false
     });
-    std::thread::sleep(Duration::from_millis(40));
-    let (slot, switch_slot) = read_current_slot(device, pad).unwrap_or((config_id, 4));
-    let blob = read_config(device, pad, slot)?;
-    Ok((slot, switch_slot, blob))
+    found.ok_or_else(|| "func config timeout".into())
+}
+
+/// Set joystick return rate (DInput `05 80 09 <rate> <sum>`).
+pub fn set_return_rate(
+    device: &mut HidDevice,
+    pad: &mut PadUInput,
+    rate: u8,
+) -> Result<flydigi_core::func_config::FuncSetConfig, String> {
+    if flydigi_core::func_config::rate_to_hz(rate).is_none() {
+        return Err(format!("invalid return rate byte {rate} (want 1/2/4/8)"));
+    }
+    let pkt = flydigi_core::func_config::set_return_rate_cmd(rate);
+    device
+        .write_all(&pkt)
+        .map_err(|e| format!("set return rate: {e}"))?;
+    // Fire-and-forget like SS; confirm by re-reading func set.
+    drain_for(device, pad, Duration::from_millis(200), |_| false);
+    std::thread::sleep(Duration::from_millis(50));
+    let cfg = read_func_config(device, pad)?;
+    if cfg.return_rate != rate {
+        return Err(format!(
+            "return rate write not reflected (want {rate}, got {})",
+            cfg.return_rate
+        ));
+    }
+    Ok(cfg)
+}
+
+fn write_func_byte(
+    device: &mut HidDevice,
+    pad: &mut PadUInput,
+    pkt: [u8; 12],
+) -> Result<flydigi_core::func_config::FuncSetConfig, String> {
+    device
+        .write_all(&pkt)
+        .map_err(|e| format!("func set write: {e}"))?;
+    drain_for(device, pad, Duration::from_millis(200), |_| false);
+    std::thread::sleep(Duration::from_millis(50));
+    read_func_config(device, pad)
+}
+
+pub fn set_trigger_jitter(
+    device: &mut HidDevice,
+    pad: &mut PadUInput,
+    enabled: bool,
+) -> Result<flydigi_core::func_config::FuncSetConfig, String> {
+    write_func_byte(
+        device,
+        pad,
+        flydigi_core::func_config::set_trigger_jitter_cmd(enabled),
+    )
+}
+
+pub fn set_joy_auto_correct(
+    device: &mut HidDevice,
+    pad: &mut PadUInput,
+    enabled: bool,
+) -> Result<flydigi_core::func_config::FuncSetConfig, String> {
+    write_func_byte(
+        device,
+        pad,
+        flydigi_core::func_config::set_joy_auto_correct_cmd(enabled),
+    )
+}
+
+pub fn set_js_rebounce(
+    device: &mut HidDevice,
+    pad: &mut PadUInput,
+    enabled: bool,
+) -> Result<flydigi_core::func_config::FuncSetConfig, String> {
+    write_func_byte(
+        device,
+        pad,
+        flydigi_core::func_config::set_js_rebounce_cmd(enabled),
+    )
+}
+
+pub fn joystick_reset(device: &mut HidDevice, pad: &mut PadUInput) -> Result<(), String> {
+    device
+        .write_all(&flydigi_core::func_config::joystick_reset_cmd())
+        .map_err(|e| format!("joystick reset: {e}"))?;
+    drain_for(device, pad, Duration::from_millis(300), |_| false);
+    Ok(())
+}
+
+/// Reset all onboard key slots to native (map_id = id, turbo off) + SaveFlash.
+pub fn reset_key_mapping(
+    device: &mut HidDevice,
+    pad: &mut PadUInput,
+    slot: u8,
+) -> Result<(Vec<u8>, Value), String> {
+    let mut blob = read_config(device, pad, slot)?;
+    let mut keys = Vec::new();
+    for id in 0u8..32 {
+        keys.push(json!({"id": id, "map_id": id, "turbo_type": 0, "turbo": 0}));
+    }
+    config::patch_keys(&mut blob, &keys);
+    write_config(device, pad, &blob, slot, true, None)?;
+    let summary = config_summary_json(&blob);
+    Ok((blob, summary))
+}
+
+/// Set idle sleep minutes (DInput `05 F2 02 <mins> <sum>`).
+pub fn set_sleep_time(
+    device: &mut HidDevice,
+    pad: &mut PadUInput,
+    minutes: u8,
+) -> Result<flydigi_core::func_config::FuncSetConfig, String> {
+    if !flydigi_core::func_config::valid_sleep_minutes(minutes) {
+        return Err(format!("invalid sleep minutes {minutes}"));
+    }
+    device
+        .write_all(&flydigi_core::func_config::set_sleep_time_cmd(minutes))
+        .map_err(|e| format!("set sleep: {e}"))?;
+    drain_for(device, pad, Duration::from_millis(200), |_| false);
+    std::thread::sleep(Duration::from_millis(50));
+    let cfg = read_func_config(device, pad)?;
+    if cfg.sleep_time != minutes {
+        return Err(format!(
+            "sleep write not reflected (want {minutes}, got {})",
+            cfg.sleep_time
+        ));
+    }
+    Ok(cfg)
 }
 
 /// ReadRandomId (80/2) helper.

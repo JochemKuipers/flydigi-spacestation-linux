@@ -4,7 +4,8 @@
 //! (header + `[5, inner, 10×data, 0xA0, idx]` chunks of 14 bytes).
 
 use crate::dinput::{
-    CMD_READ_CONFIG, CMD_WRITE_CONFIG_FLASH, CMD_WRITE_CONFIG_START, CMD_WRITE_LED_START, REPORT_ID,
+    CMD_READ_CONFIG, CMD_WRITE_CONFIG_FLASH, CMD_WRITE_CONFIG_START, CMD_WRITE_LED_PARTIAL,
+    CMD_WRITE_LED_START, REPORT_ID,
 };
 
 pub const MAX_PARCEL: usize = 10;
@@ -144,7 +145,7 @@ pub fn gamepad_config_partial_chunks(
     Some(out)
 }
 
-/// LED write start (cmd 231).
+/// LED write start (cmd 231) — full rewrite.
 #[must_use]
 pub fn write_led_start(config_id: u8, parcel_count: u8) -> [u8; PARCEL_WIRE_LEN] {
     let mut pkt = [0u8; PARCEL_WIRE_LEN];
@@ -152,6 +153,22 @@ pub fn write_led_start(config_id: u8, parcel_count: u8) -> [u8; PARCEL_WIRE_LEN]
     pkt[1] = CMD_WRITE_LED_START;
     pkt[2] = config_id;
     pkt[3] = parcel_count;
+    pkt
+}
+
+/// LED partial write start (cmd 230): `configId, startIndex, pkgLength`.
+#[must_use]
+pub fn write_led_partial_start(
+    config_id: u8,
+    start_index: u8,
+    pkg_length: u8,
+) -> [u8; PARCEL_WIRE_LEN] {
+    let mut pkt = [0u8; PARCEL_WIRE_LEN];
+    pkt[0] = REPORT_ID;
+    pkt[1] = CMD_WRITE_LED_PARTIAL;
+    pkt[2] = config_id;
+    pkt[3] = start_index;
+    pkt[4] = pkg_length;
     pkt
 }
 
@@ -180,6 +197,32 @@ pub fn led_config_write_chunks(data: &[u8], config_id: u8) -> Vec<[u8; PARCEL_WI
         let mut chunk = [0u8; MAX_PARCEL];
         chunk[..end - start].copy_from_slice(&data[start..end]);
         out.push(write_led_parcel(i, &chunk));
+    }
+    out
+}
+
+/// Partial LED write stream (cmd 230): rewrite from `start_index` for `pkg_length` parcels.
+#[must_use]
+pub fn led_config_partial_chunks(
+    data: &[u8],
+    config_id: u8,
+    start_index: u8,
+    pkg_length: u8,
+) -> Vec<[u8; PARCEL_WIRE_LEN]> {
+    let total = data.len().div_ceil(MAX_PARCEL).max(1) as u8;
+    let start = start_index.min(total.saturating_sub(1));
+    let count = pkg_length.max(1).min(total.saturating_sub(start));
+    let mut out = Vec::with_capacity(usize::from(count) + 1);
+    out.push(write_led_partial_start(config_id, start, count));
+    for i in 0..count {
+        let idx = start + i;
+        let off = usize::from(idx) * MAX_PARCEL;
+        let end = (off + MAX_PARCEL).min(data.len());
+        let mut chunk = [0u8; MAX_PARCEL];
+        if off < data.len() {
+            chunk[..end - off].copy_from_slice(&data[off..end]);
+        }
+        out.push(write_led_parcel(idx, &chunk));
     }
     out
 }
@@ -230,7 +273,7 @@ pub fn parse_config_parcel(data: &[u8]) -> Option<(u8, [u8; MAX_PARCEL])> {
     Some((idx, chunk))
 }
 
-/// Parse a write ACK (`data[15]` in {234, 239, 231, 51}); returns `data[3]` index.
+/// Parse a write ACK (`data[15]` in {234, 239, 231, 230, 51, 34}); returns `data[3]` index.
 #[must_use]
 pub fn parse_write_ack(data: &[u8]) -> Option<(u8, u8)> {
     if data.len() < 16 {
@@ -240,6 +283,7 @@ pub fn parse_write_ack(data: &[u8]) -> Option<(u8, u8)> {
     if cmd == CMD_WRITE_CONFIG_START
         || cmd == CMD_WRITE_CONFIG_FLASH
         || cmd == CMD_WRITE_LED_START
+        || cmd == CMD_WRITE_LED_PARTIAL
         || cmd == 51
         || cmd == 34
     {
@@ -263,10 +307,15 @@ pub fn assemble_parcels(chunks: &[(u8, [u8; MAX_PARCEL])], expected: usize) -> V
 }
 
 /// Expected parcel count from parcel-0 payload (v1.3+: byte[2] = max index).
+///
+/// Cap at `CONFIG_PACKAGES_V13` (840 B). Some empty slots report max-index 84
+/// which would wait forever for a 85th parcel that never completes the blob.
 #[must_use]
 pub fn expected_from_parcel0(payload: &[u8], fallback: usize) -> usize {
     if payload.len() >= 3 && payload[0] == 1 && payload[1] >= 3 {
-        fallback.max(usize::from(payload[2]) + 1)
+        fallback
+            .max(usize::from(payload[2]) + 1)
+            .min(CONFIG_PACKAGES_V13)
     } else {
         fallback
     }

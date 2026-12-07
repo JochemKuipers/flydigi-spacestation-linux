@@ -9,9 +9,14 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use tracing::{info, warn};
 
+use std::sync::Mutex;
+
+use crate::button_actions::ActionPlayer;
 use crate::state::{HidRequest, SharedState};
 
-pub fn serve(path: &Path, state: SharedState) -> std::io::Result<()> {
+pub type ActionsHandle = Arc<Mutex<ActionPlayer>>;
+
+pub fn serve(path: &Path, state: SharedState, actions: ActionsHandle) -> std::io::Result<()> {
     if path.exists() {
         let _ = std::fs::remove_file(path);
     }
@@ -24,8 +29,9 @@ pub fn serve(path: &Path, state: SharedState) -> std::io::Result<()> {
         match conn {
             Ok(stream) => {
                 let state = Arc::clone(&state);
+                let actions = Arc::clone(&actions);
                 std::thread::spawn(move || {
-                    if let Err(e) = handle_client(stream, state) {
+                    if let Err(e) = handle_client(stream, state, actions) {
                         warn!(error = %e, "ipc client error");
                     }
                 });
@@ -37,6 +43,10 @@ pub fn serve(path: &Path, state: SharedState) -> std::io::Result<()> {
 }
 
 fn submit(state: &SharedState, req: HidRequest) -> Value {
+    submit_timeout(state, req, Duration::from_secs(20))
+}
+
+fn submit_timeout(state: &SharedState, req: HidRequest, timeout: Duration) -> Value {
     let (lock, cv) = &**state;
     let mut st = lock.lock().expect("state");
     if !st.connected {
@@ -48,11 +58,11 @@ fn submit(state: &SharedState, req: HidRequest) -> Value {
     st.pending = Some(req);
     st.pending_result = None;
     cv.notify_all();
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let deadline = std::time::Instant::now() + timeout;
     while st.pending_result.is_none() {
         let now = std::time::Instant::now();
         if now >= deadline {
-            st.pending = None;
+            // Do not clear `pending` — HID thread may still be running (OTA).
             return json!({"ok": false, "error": "hid op timeout"});
         }
         let (guard, wait) = cv
@@ -60,7 +70,6 @@ fn submit(state: &SharedState, req: HidRequest) -> Value {
             .expect("cv");
         st = guard;
         if wait.timed_out() && st.pending_result.is_none() {
-            st.pending = None;
             return json!({"ok": false, "error": "hid op timeout"});
         }
     }
@@ -69,7 +78,11 @@ fn submit(state: &SharedState, req: HidRequest) -> Value {
         .unwrap_or_else(|| json!({"ok": false, "error": "no result"}))
 }
 
-fn handle_client(stream: UnixStream, state: SharedState) -> std::io::Result<()> {
+fn handle_client(
+    stream: UnixStream,
+    state: SharedState,
+    actions: ActionsHandle,
+) -> std::io::Result<()> {
     let mut writer = stream.try_clone()?;
     let reader = BufReader::new(stream);
     for line in reader.lines() {
@@ -115,6 +128,14 @@ fn handle_client(stream: UnixStream, state: SharedState) -> std::io::Result<()> 
                     save_flash: req.get("save_flash").and_then(Value::as_bool).unwrap_or(true),
                 },
             ),
+            "config_set_macros" => submit(
+                &state,
+                HidRequest::ConfigSetMacros {
+                    macros: req.get("macros").cloned().unwrap_or(json!([])),
+                    save_flash: req.get("save_flash").and_then(Value::as_bool).unwrap_or(true),
+                },
+            ),
+            "probe_partial_flash" => submit(&state, HidRequest::ProbePartialFlash),
             "rumble" => submit(
                 &state,
                 HidRequest::Rumble {
@@ -134,6 +155,7 @@ fn handle_client(stream: UnixStream, state: SharedState) -> std::io::Result<()> 
                     b: req.get("b").and_then(Value::as_u64).unwrap_or(0) as u8,
                     brightness: req.get("brightness").and_then(Value::as_u64).unwrap_or(80) as u8,
                     speed: req.get("speed").and_then(Value::as_u64).unwrap_or(50) as u8,
+                    partial: req.get("partial").and_then(Value::as_bool).unwrap_or(false),
                 },
             ),
             "gyro_mouse" => submit(
@@ -141,13 +163,108 @@ fn handle_client(stream: UnixStream, state: SharedState) -> std::io::Result<()> 
                 HidRequest::GyroMouse {
                     enable: req.get("enable").and_then(Value::as_bool).unwrap_or(false),
                     sens: req.get("sens").and_then(Value::as_f64),
+                    deadzone: req
+                        .get("deadzone")
+                        .and_then(Value::as_i64)
+                        .map(|v| v as i32),
                 },
             ),
+            "func_config_get" => submit(&state, HidRequest::FuncConfigGet),
+            "report_rate_set" => {
+                let rate = req.get("rate").and_then(Value::as_u64).unwrap_or(0) as u8;
+                let hz = req.get("hz").and_then(Value::as_u64);
+                let rate = if rate == 0 {
+                    hz.and_then(|h| flydigi_core::func_config::hz_to_rate(h as u16))
+                        .unwrap_or(0)
+                } else {
+                    rate
+                };
+                submit(&state, HidRequest::ReportRateSet { rate })
+            }
+            "sleep_time_set" => {
+                let minutes = req.get("minutes").and_then(Value::as_u64).unwrap_or(0) as u8;
+                submit(&state, HidRequest::SleepTimeSet { minutes })
+            }
+            "func_flag_set" => {
+                let which = req
+                    .get("which")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let enabled = req
+                    .get("enabled")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                submit(&state, HidRequest::FuncFlagSet { which, enabled })
+            }
+            "joystick_reset" => submit(&state, HidRequest::JoystickReset),
+            "reset_key_mapping" => submit(&state, HidRequest::ResetKeyMapping),
+            "actions_get" => {
+                let a = actions.lock().expect("actions");
+                json!({
+                    "ok": true,
+                    "actions": a.actions_json(),
+                    "path": a.path().display().to_string(),
+                    "keys": ActionPlayer::keyboard_choices_json(),
+                })
+            }
+            "actions_set" => {
+                let body = req.get("actions").cloned().unwrap_or(json!({}));
+                let mut a = actions.lock().expect("actions");
+                match a.save(&body) {
+                    Ok(()) => json!({"ok": true, "actions": a.actions_json()}),
+                    Err(e) => json!({"ok": false, "error": e}),
+                }
+            }
             "firmware_catalog" => submit(&state, HidRequest::FirmwareCatalog),
+            "firmware_preflight" => submit(&state, HidRequest::FirmwarePreflight),
+            "firmware_abort" => submit(&state, HidRequest::FirmwareAbort),
+            "firmware_flash" => {
+                let confirm = req
+                    .get("confirm")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let path = req
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                let skip_preflight = req
+                    .get("skip_preflight")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                // Full Telink write is ~35–45s on this pad; keep waiter alive.
+                submit_timeout(
+                    &state,
+                    HidRequest::FirmwareFlash {
+                        confirm,
+                        path,
+                        skip_preflight,
+                    },
+                    Duration::from_secs(120),
+                )
+            }
             "current_slot" => submit(&state, HidRequest::CurrentSlot),
             "switch_slot" => {
                 let config_id = req.get("slot").and_then(Value::as_u64).unwrap_or(0) as u8;
                 submit(&state, HidRequest::SwitchSlot { config_id })
+            }
+            "host_profile_list" => crate::profiles::list_profiles(),
+            "host_profile_save" => {
+                let name = req
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                submit(&state, HidRequest::HostProfileSave { name })
+            }
+            "host_profile_load" => {
+                let name = req
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                submit(&state, HidRequest::HostProfileLoad { name })
             }
             "subscribe" => {
                 let _ = writeln!(writer, "{}", json!({"ok": true}));

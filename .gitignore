@@ -50,6 +50,8 @@ packaging/**/*.AppImage
 .idea/
 .vscode/
 .claude/
+.agents/
+.cursor/
 
 # Windows VM agent key (local)
 tools/win10_agent_ed25519

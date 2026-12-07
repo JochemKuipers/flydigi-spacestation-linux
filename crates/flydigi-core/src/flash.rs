@@ -35,30 +35,28 @@ pub fn dinput_saveflash_packet(random_id: u16) -> [u8; 15] {
 
 /// DInput SwitchConfig (`DongleCommand.GetSwitchConfigCmd`): plain sum into byte 4.
 ///
-/// Wire: `[5, 80, 5, cfgId, sum, 0…]` — unlike SaveFlash, the checksum loop
-/// does **not** double (i never reaches the sum byte).
+/// Wire is **exactly 5 bytes** in SS3: `[5, 80, 5, cfgId, sum]` — do not pad;
+/// unlike SaveFlash, the checksum loop does not double.
 #[must_use]
-pub fn dinput_switch_config_packet(config_id: u8) -> [u8; 15] {
-    let mut pkt = [0u8; 15];
-    pkt[0] = 5;
-    pkt[1] = 80;
-    pkt[2] = 5;
-    pkt[3] = config_id;
-    pkt[4] = (u16::from(5u8) + 80 + 5 + u16::from(config_id)) as u8;
+pub fn dinput_switch_config_packet(config_id: u8) -> [u8; 5] {
+    let mut pkt = [5u8, 80, 5, config_id, 0];
+    pkt[4] = pkt[0]
+        .wrapping_add(pkt[1])
+        .wrapping_add(pkt[2])
+        .wrapping_add(pkt[3]);
     pkt
 }
 
-/// Parse DInput SwitchConfig ack — success when `buf[5] == 0`.
+/// Parse DInput SwitchConfig ack — success when status byte after `50 05` is 0.
+///
+/// Do **not** treat arbitrary input reports as ACKs (old fallback matched
+/// `reply[5]==0` on every V1 packet and skipped waiting for a real switch).
 #[must_use]
 pub fn parse_dinput_switch_ack(reply: &[u8]) -> Option<bool> {
     for i in 0..reply.len().saturating_sub(3) {
         if reply[i] == 0x50 && reply[i + 1] == 0x05 {
             return Some(*reply.get(i + 2)? == 0);
         }
-    }
-    // Absolute DInput index used by SS3 `HandlerSwitchConfigIdCB`.
-    if reply.len() > 5 {
-        return Some(reply[5] == 0);
     }
     None
 }
@@ -129,8 +127,20 @@ mod tests {
 
     #[test]
     fn switch_config_checksum_plain() {
-        // 5+80+5+1 = 91 = 0x5B
+        // 5+80+5+1 = 91 = 0x5B; length matches SS3 (5 B, not padded).
         let pkt = dinput_switch_config_packet(1);
-        assert_eq!(&pkt[..5], &[5, 80, 5, 1, 0x5B]);
+        assert_eq!(pkt, [5, 80, 5, 1, 0x5B]);
+    }
+
+    #[test]
+    fn switch_ack_ignores_input_reports() {
+        let mut report = [0u8; 32];
+        report[0] = 4;
+        report[5] = 0;
+        assert!(parse_dinput_switch_ack(&report).is_none());
+        report[3] = 0x50;
+        report[4] = 0x05;
+        report[5] = 0;
+        assert_eq!(parse_dinput_switch_ack(&report), Some(true));
     }
 }

@@ -2,11 +2,10 @@
 
 use std::fs::File;
 use std::io::{self, Read, Write};
-use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
-use nix::fcntl::{flock, FlockArg};
+use nix::fcntl::{Flock, FlockArg};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -18,7 +17,8 @@ pub enum HidError {
 }
 
 pub struct HidDevice {
-    file: File,
+    /// Held locked for the lifetime of the device (unlocks on drop).
+    file: Flock<File>,
 }
 
 impl HidDevice {
@@ -29,11 +29,13 @@ impl HidDevice {
             .custom_flags(libc::O_NONBLOCK)
             .open(path)?;
         // Exclusive flock so Python + Rust can't both drive IF2 (rumble dies).
-        match flock(file.as_raw_fd(), FlockArg::LockExclusiveNonblock) {
-            Ok(()) => {}
-            Err(nix::errno::Errno::EWOULDBLOCK) => return Err(HidError::Busy),
-            Err(e) => return Err(HidError::Io(io::Error::from_raw_os_error(e as i32))),
-        }
+        let file = match Flock::lock(file, FlockArg::LockExclusiveNonblock) {
+            Ok(locked) => locked,
+            Err((_, nix::errno::Errno::EWOULDBLOCK)) => return Err(HidError::Busy),
+            Err((_, e)) => {
+                return Err(HidError::Io(io::Error::from_raw_os_error(e as i32)));
+            }
+        };
         Ok(Self { file })
     }
 

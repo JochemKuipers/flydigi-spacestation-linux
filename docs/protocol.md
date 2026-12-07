@@ -42,7 +42,7 @@ Responses are non-`04 FE` packets; many put the echoed command ID in byte `[15]`
 
 | Cmd | Name | Notes |
 |-----|------|-------|
-| `0x0F` (15) | Haptic / rumble | OUT report 5, **32 B** (full HID count): `[5, 0x0F, lo, hi, 0…]`. Default test `112/112`; strong `255/255`. Refresh ~10–25 ms while active. Rumble alone uses full report length; other IF2 cmds stay short (12 B) — do not conflate the two. |
+| `0x0F` (15) | Haptic / rumble | OUT report 5, **32 B** (full HID count): `[5, 0x0F, lo, hi, 0…]`. SS `getTestMotorCommand` default `112/112`; `getTestMotorCommandStrong` `255/255`. Linux UI scales test by grip intensity % (100% → 255). Refresh ~10–25 ms while active. Rumble alone uses full report length; other IF2 cmds stay short (12–15 B) — do not conflate the two. |
 | 17 | Dongle version | response `[4, 17, FW_L, FW_H]` (**C**) |
 | 229 | Read LED config | parcels; byte `[15]==229`, chunk idx in `[3]`, 10 data bytes `[5:15]`; **49** chunks (**C**/**O**) |
 | 231 | Write LED start | followed by inner parcels cmd **51** (**C**) |

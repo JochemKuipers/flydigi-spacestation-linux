@@ -3,8 +3,11 @@
 //! No hidraw / networking — fixtures and unit tests drive every parser.
 
 pub mod config;
+pub mod device;
 pub mod dinput;
 pub mod firmware;
+pub mod func_config;
+pub mod ota;
 pub mod flash;
 pub mod led;
 pub mod mode;

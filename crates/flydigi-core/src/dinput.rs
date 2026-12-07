@@ -6,6 +6,8 @@ pub const REPORT_ID: u8 = 0x05;
 pub const CMD_HAPTIC: u8 = 0x0F;
 pub const CMD_READ_LED: u8 = 229;
 pub const CMD_WRITE_LED_START: u8 = 231;
+/// Partial LED write start (`DongleCommand.getStartFlashLEDCommand`).
+pub const CMD_WRITE_LED_PARTIAL: u8 = 230;
 pub const CMD_WRITE_CONFIG_START: u8 = 234;
 pub const CMD_WRITE_CONFIG_FLASH: u8 = 239; // partial / differential flash
 pub const CMD_READ_CONFIG: u8 = 235;

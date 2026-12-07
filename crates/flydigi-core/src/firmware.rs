@@ -68,6 +68,27 @@ pub struct CatalogEntry {
     pub name: Option<String>,
 }
 
+/// Parse `a.b.c.d` (or shorter) into up to four numeric components.
+#[must_use]
+pub fn parse_version_parts(v: &str) -> [u32; 4] {
+    let mut out = [0u32; 4];
+    for (i, part) in v.split('.').take(4).enumerate() {
+        out[i] = part
+            .chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect::<String>()
+            .parse()
+            .unwrap_or(0);
+    }
+    out
+}
+
+/// True when `catalog` is strictly newer than `pad` (dotted Flydigi versions).
+#[must_use]
+pub fn version_is_newer(catalog: &str, pad: &str) -> bool {
+    parse_version_parts(catalog) > parse_version_parts(pad)
+}
+
 /// Parse the JSON body of the f4 firmware catalog endpoint.
 pub fn parse_catalog_json(body: &str) -> Result<CatalogEntry, String> {
     let v: serde_json::Value =
@@ -125,5 +146,13 @@ mod tests {
     fn parse_catalog_list() {
         let body = r#"{"data":[{"version":"1.2.3"}]}"#;
         assert_eq!(parse_catalog_json(body).unwrap().version, "1.2.3");
+    }
+
+    #[test]
+    fn version_compare_dotted() {
+        assert!(!version_is_newer("6.9.3.3", "6.9.3.3"));
+        assert!(version_is_newer("6.9.3.4", "6.9.3.3"));
+        assert!(version_is_newer("7.0.0.0", "6.9.3.3"));
+        assert!(!version_is_newer("6.9.2.9", "6.9.3.3"));
     }
 }

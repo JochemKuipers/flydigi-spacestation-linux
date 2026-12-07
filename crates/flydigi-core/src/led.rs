@@ -72,6 +72,87 @@ fn breath_units(color: (u8, u8, u8), dimming: bool) -> Vec<(u8, u8, u8)> {
     out
 }
 
+fn loop_time_from_speed(speed: u8) -> u8 {
+    // SS: LoopTime≈15 at mid UI speed; higher speed → lower time.
+    let t = ((15i32 * (150 - i32::from(speed))) / 100).clamp(5, 40);
+    t as u8
+}
+
+fn zero_frames() -> Vec<(u8, u8, u8)> {
+    vec![(0, 0, 0); FRAMES_PER_GROUP]
+}
+
+fn units2(c1: (u8, u8, u8), c2: (u8, u8, u8)) -> Vec<(u8, u8, u8)> {
+    let mut v = zero_frames();
+    v[0] = c1;
+    v[1] = c2;
+    v
+}
+
+/// Official Dynamic glow / FLOW rainbow chase (`NewLedTypeDto.ledUnits[0]`, 5 LEDs).
+const FLOW_TABLE: [[(u8, u8, u8); FRAMES_PER_GROUP]; 5] = [
+    [
+        (50, 50, 0),
+        (0, 100, 0),
+        (0, 50, 50),
+        (0, 0, 100),
+        (50, 0, 50),
+        (100, 0, 0),
+        (0, 116, 255),
+        (0, 116, 255),
+        (0, 116, 255),
+        (0, 116, 255),
+    ],
+    [
+        (24, 76, 0),
+        (0, 76, 24),
+        (0, 0, 100),
+        (24, 0, 76),
+        (76, 0, 24),
+        (76, 24, 0),
+        (0, 116, 255),
+        (0, 116, 255),
+        (0, 116, 255),
+        (0, 116, 255),
+    ],
+    [
+        (0, 100, 0),
+        (0, 50, 50),
+        (0, 50, 50),
+        (50, 0, 50),
+        (100, 0, 0),
+        (50, 50, 0),
+        (0, 116, 255),
+        (0, 116, 255),
+        (0, 116, 255),
+        (0, 116, 255),
+    ],
+    [
+        (100, 0, 0),
+        (50, 50, 0),
+        (0, 100, 0),
+        (0, 50, 50),
+        (0, 0, 100),
+        (50, 0, 50),
+        (0, 116, 255),
+        (0, 116, 255),
+        (0, 116, 255),
+        (0, 116, 255),
+    ],
+    [
+        (76, 24, 0),
+        (24, 76, 0),
+        (0, 76, 24),
+        (0, 76, 24),
+        (24, 0, 76),
+        (76, 0, 24),
+        (0, 116, 255),
+        (0, 116, 255),
+        (0, 116, 255),
+        (0, 116, 255),
+    ],
+];
+
 /// Steady ON colour across 5 LEDs.
 #[must_use]
 pub fn steady(r: u8, g: u8, b: u8, brightness: u8) -> LedConfig {
@@ -95,7 +176,22 @@ pub fn close() -> LedConfig {
         led_mode: MODE_CLOSE,
         rgb_num: 5,
         light_scale: 0,
-        groups: (0..5).map(|_| vec![(0, 0, 0); FRAMES_PER_GROUP]).collect(),
+        groups: (0..5).map(|_| zero_frames()).collect(),
+        ..LedConfig::default()
+    }
+}
+
+/// Dynamic glow (FLOW) — official rainbow chase table, not tinted by RGB.
+#[must_use]
+pub fn flow(brightness: u8, speed: u8) -> LedConfig {
+    let groups = FLOW_TABLE.iter().map(|frames| frames.to_vec()).collect();
+    LedConfig {
+        led_mode: MODE_FLOW,
+        rgb_num: 5,
+        loop_end: 5,
+        loop_time: loop_time_from_speed(speed),
+        light_scale: brightness.min(100),
+        groups,
         ..LedConfig::default()
     }
 }
@@ -107,16 +203,55 @@ pub fn breath(r: u8, g: u8, b: u8, brightness: u8, speed: u8) -> LedConfig {
     let groups = vec![
         breath_units(color, false),
         breath_units(color, true),
-        vec![(0, 0, 0); FRAMES_PER_GROUP],
-        vec![(0, 0, 0); FRAMES_PER_GROUP],
+        zero_frames(),
+        zero_frames(),
         breath_units(color, true),
     ];
     LedConfig {
         led_mode: MODE_BREATH,
         rgb_num: 5,
         loop_end: 9,
-        // Higher loop_time = slower; map 0..100 speed → 40..5
-        loop_time: (40u8.saturating_sub(speed / 3)).max(5),
+        loop_time: loop_time_from_speed(speed),
+        light_scale: brightness.min(100),
+        groups,
+        ..LedConfig::default()
+    }
+}
+
+/// Two-colour gradient fade.
+#[must_use]
+pub fn gradient(r: u8, g: u8, b: u8, brightness: u8, speed: u8) -> LedConfig {
+    let c1 = (r, g, b);
+    let c2 = (255u8.saturating_sub(r), 255u8.saturating_sub(g), 255u8.saturating_sub(b));
+    let groups = (0..5).map(|_| units2(c1, c2)).collect();
+    LedConfig {
+        led_mode: MODE_GRADIENT,
+        rgb_num: 5,
+        loop_end: 1,
+        loop_time: loop_time_from_speed(speed),
+        light_scale: brightness.min(100),
+        groups,
+        ..LedConfig::default()
+    }
+}
+
+/// Vibration-linked feedback (type=1).
+#[must_use]
+pub fn feedback(r: u8, g: u8, b: u8, brightness: u8, speed: u8) -> LedConfig {
+    let color = (r, g, b);
+    let groups = vec![
+        units3(color),
+        units3(dim(color)),
+        zero_frames(),
+        zero_frames(),
+        units3(dim(color)),
+    ];
+    LedConfig {
+        led_mode: MODE_FEEDBACK,
+        type_: 1,
+        rgb_num: 5,
+        loop_end: 1,
+        loop_time: loop_time_from_speed(speed),
         light_scale: brightness.min(100),
         groups,
         ..LedConfig::default()
@@ -188,12 +323,15 @@ pub fn decode(data: &[u8]) -> Option<LedConfig> {
     Some(cfg)
 }
 
-/// Build from a simple IPC-style request.
+/// Build from a simple IPC-style request (SS4 LED_TYPE_*).
 #[must_use]
 pub fn from_simple(mode: u8, r: u8, g: u8, b: u8, brightness: u8, speed: u8) -> LedConfig {
     match mode {
         MODE_CLOSE | MODE_OFF => close(),
+        MODE_FLOW => flow(brightness, speed),
         MODE_BREATH => breath(r, g, b, brightness, speed),
+        MODE_GRADIENT => gradient(r, g, b, brightness, speed),
+        MODE_FEEDBACK => feedback(r, g, b, brightness, speed),
         _ => steady(r, g, b, brightness),
     }
 }
@@ -218,5 +356,13 @@ mod tests {
         let blob = encode(&close());
         let back = decode(&blob).unwrap();
         assert_eq!(back.led_mode, MODE_CLOSE);
+    }
+
+    #[test]
+    fn from_simple_flow_not_steady() {
+        let cfg = from_simple(MODE_FLOW, 50, 50, 0, 50, 16);
+        assert_eq!(cfg.led_mode, MODE_FLOW);
+        assert_eq!(cfg.loop_end, 5);
+        assert_eq!(cfg.groups[0][0], (50, 50, 0));
     }
 }

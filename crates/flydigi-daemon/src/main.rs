@@ -1,13 +1,18 @@
 //! flydigi-vader4d — Rust daemon (incremental port from Python).
 
+mod button_actions;
 mod config_io;
 mod enumerate;
+mod fw_update;
 mod gyro_mouse;
 mod hid;
 mod ipc;
+mod ota_io;
+mod profiles;
 mod state;
 mod uinput_pad;
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use flydigi_core::dinput;
@@ -62,14 +67,16 @@ fn fulfill(
         },
         HidRequest::SwitchSlot { config_id } => {
             match config_io::switch_slot(device, pad, config_id) {
-                Ok((slot, switch_slot, blob)) => {
+                Ok((edit_slot, reported, switch_slot, blob)) => {
                     let summary = config_io::config_summary_json(&blob);
                     let mut st = lock.lock().expect("state");
-                    st.active_slot = slot;
+                    // Subsequent writes target the slot the user selected.
+                    st.active_slot = edit_slot;
                     st.cfg_raw = Some(blob);
                     json!({
                         "ok": true,
-                        "slot": slot,
+                        "slot": edit_slot,
+                        "reported_active": reported,
                         "switch_slot": switch_slot,
                         "config": summary
                     })
@@ -142,14 +149,76 @@ fn fulfill(
             b,
             brightness,
             speed,
+            partial,
         } => {
             let cfg = flydigi_core::led::from_simple(mode, r, g, b, brightness, speed);
-            match config_io::write_led(device, pad, &cfg, 0) {
-                Ok(()) => json!({"ok": true, "led": config_io::led_summary_json(&cfg)}),
+            let res = if partial {
+                config_io::write_led_partial(device, pad, &cfg, 0)
+            } else {
+                config_io::write_led(device, pad, &cfg, 0)
+            };
+            match res {
+                Ok(()) => json!({
+                    "ok": true,
+                    "led": config_io::led_summary_json(&cfg),
+                    "partial": partial
+                }),
+                Err(e) => json!({"ok": false, "error": e}),
+            }
+        }
+        HidRequest::ConfigSetMacros {
+            macros,
+            save_flash,
+        } => {
+            let (cached, slot) = {
+                let st = lock.lock().expect("state");
+                (st.cfg_raw.clone(), st.active_slot)
+            };
+            let load = match cached {
+                Some(b) => Ok(b),
+                None => config_io::read_config(device, pad, slot),
+            };
+            match load {
+                Ok(mut blob) => {
+                    let list = flydigi_core::config::macros_from_json(&macros);
+                    flydigi_core::config::patch_macros(&mut blob, &list);
+                    match config_io::write_config(device, pad, &blob, slot, save_flash, None) {
+                        Ok(()) => {
+                            let summary = config_io::config_summary_json(&blob);
+                            let mut st = lock.lock().expect("state");
+                            st.cfg_raw = Some(blob);
+                            json!({"ok": true, "config": summary, "slot": slot})
+                        }
+                        Err(e) => json!({"ok": false, "error": e}),
+                    }
+                }
+                Err(e) => json!({"ok": false, "error": e}),
+            }
+        }
+        HidRequest::ProbePartialFlash => {
+            let (cached, slot) = {
+                let st = lock.lock().expect("state");
+                (st.cfg_raw.clone(), st.active_slot)
+            };
+            let load = match cached {
+                Some(b) => Ok(b),
+                None => config_io::read_config(device, pad, slot),
+            };
+            match load {
+                Ok(blob) => match config_io::probe_partial_flash(device, pad, &blob, slot) {
+                    Ok(v) => v,
+                    Err(e) => json!({"ok": false, "error": e}),
+                },
                 Err(e) => json!({"ok": false, "error": e}),
             }
         }
         HidRequest::FirmwareCatalog => {
+            let pad_fw = {
+                let st = lock.lock().expect("state");
+                st.firmware.clone()
+            };
+            let ota = crate::enumerate::find_ota_interface()
+                .map(|i| i.hidraw.display().to_string());
             match ureq::get(flydigi_core::firmware::CATALOG_URL)
                 .set("User-Agent", "flydigi-spacestation-linux")
                 .call()
@@ -163,7 +232,10 @@ fn fulfill(
                                 "version": entry.version,
                                 "url": entry.url,
                                 "name": entry.name,
-                                "flash": "gated — catalog/download only; no write path yet",
+                                "pad_version": pad_fw,
+                                "ota_iface": ota,
+                                "archive": ota_io::archived_6933_bin().display().to_string(),
+                                "flash": "UI: Firmware twice (preflight, then archive flash); IPC confirm=FLASH",
                             }
                         }),
                         Err(e) => json!({"ok": false, "error": e}),
@@ -173,8 +245,178 @@ fn fulfill(
                 Err(e) => json!({"ok": false, "error": format!("catalog fetch: {e}")}),
             }
         }
-        HidRequest::GyroMouse { enable, sens } => {
-            let sens_val = {
+        HidRequest::FuncConfigGet => match config_io::read_func_config(device, pad) {
+                Ok(cfg) => json!({
+                "ok": true,
+                "func": {
+                    "return_rate": cfg.return_rate,
+                    "hz": flydigi_core::func_config::rate_to_hz(cfg.return_rate),
+                    "sleep_time": cfg.sleep_time,
+                    "js_resolution": cfg.js_resolution,
+                    "js_line_center_sens": cfg.js_line_center_sens,
+                    "round_type": cfg.round_type,
+                    "map_config": cfg.map_config_status,
+                    "trigger_jitter_off": cfg.trigger_eliminate_jitter,
+                    "joy_auto_correct": cfg.joy_auto_correct,
+                    "js_rebounce": cfg.js_rebounce,
+                }
+            }),
+            Err(e) => json!({"ok": false, "error": e}),
+        },
+        HidRequest::ReportRateSet { rate } => match config_io::set_return_rate(device, pad, rate) {
+            Ok(cfg) => json!({
+                "ok": true,
+                "return_rate": cfg.return_rate,
+                "hz": flydigi_core::func_config::rate_to_hz(cfg.return_rate),
+            }),
+            Err(e) => json!({"ok": false, "error": e}),
+        },
+        HidRequest::SleepTimeSet { minutes } => {
+            match config_io::set_sleep_time(device, pad, minutes) {
+                Ok(cfg) => json!({"ok": true, "sleep_time": cfg.sleep_time}),
+                Err(e) => json!({"ok": false, "error": e}),
+            }
+        }
+        HidRequest::FuncFlagSet { which, enabled } => {
+            let res = match which.as_str() {
+                "trigger_jitter" => config_io::set_trigger_jitter(device, pad, enabled),
+                "joy_auto_correct" => config_io::set_joy_auto_correct(device, pad, enabled),
+                "js_rebounce" => config_io::set_js_rebounce(device, pad, enabled),
+                _ => Err(format!("unknown func flag {which}")),
+            };
+            match res {
+                Ok(cfg) => json!({
+                    "ok": true,
+                    "func": {
+                        "return_rate": cfg.return_rate,
+                        "hz": flydigi_core::func_config::rate_to_hz(cfg.return_rate),
+                        "sleep_time": cfg.sleep_time,
+                        "trigger_jitter": cfg.trigger_eliminate_jitter,
+                        "joy_auto_correct": cfg.joy_auto_correct,
+                        "js_rebounce": cfg.js_rebounce,
+                    }
+                }),
+                Err(e) => json!({"ok": false, "error": e}),
+            }
+        }
+        HidRequest::JoystickReset => match config_io::joystick_reset(device, pad) {
+            Ok(()) => json!({"ok": true}),
+            Err(e) => json!({"ok": false, "error": e}),
+        },
+        HidRequest::ResetKeyMapping => {
+            let slot = {
+                let st = lock.lock().expect("state");
+                st.active_slot
+            };
+            match config_io::reset_key_mapping(device, pad, slot) {
+                Ok((blob, summary)) => {
+                    let mut st = lock.lock().expect("state");
+                    st.cfg_raw = Some(blob);
+                    json!({"ok": true, "config": summary})
+                }
+                Err(e) => json!({"ok": false, "error": e}),
+            }
+        }
+        HidRequest::FirmwarePreflight => match ota_io::preflight() {
+            Ok(msg) => json!({"ok": true, "preflight": msg}),
+            Err(e) => json!({"ok": false, "error": e}),
+        },
+        HidRequest::FirmwareAbort => match ota_io::abort_session() {
+            Ok(status) => json!({"ok": true, "abort": status}),
+            Err(e) => json!({"ok": false, "error": e}),
+        },
+        HidRequest::FirmwareFlash {
+            confirm,
+            path,
+            skip_preflight,
+        } => {
+            if confirm != "FLASH" {
+                json!({
+                    "ok": false,
+                    "error": "refusing flash — set confirm to exactly \"FLASH\""
+                })
+            } else {
+                let catalog_url = {
+                    let st = lock.lock().expect("state");
+                    if st.update_available {
+                        st.catalog.as_ref().and_then(|c| c.url.clone())
+                    } else {
+                        None
+                    }
+                };
+                let result = if let Some(p) = path.filter(|s| !s.is_empty()) {
+                    ota_io::flash_path(std::path::Path::new(&p), skip_preflight)
+                        .map(|msg| (p, msg))
+                } else if let Some(url) = catalog_url {
+                    ota_io::download_image(&url).and_then(|raw| {
+                        ota_io::flash_bin(&raw, skip_preflight)
+                            .map(|msg| (url, msg))
+                    })
+                } else {
+                    ota_io::resolve_image_path(None).and_then(|p| {
+                        let disp = p.display().to_string();
+                        ota_io::flash_path(&p, skip_preflight).map(|msg| (disp, msg))
+                    })
+                };
+                match result {
+                    Ok((src, msg)) => {
+                        let mut st = lock.lock().expect("state");
+                        st.update_available = false;
+                        json!({
+                            "ok": true,
+                            "flash": msg,
+                            "source": src,
+                            "note": "pad may reboot; fw string refreshes on reconnect"
+                        })
+                    }
+                    Err(e) => json!({"ok": false, "error": e}),
+                }
+            }
+        }
+        HidRequest::HostProfileSave { name } => {
+            let (cached, slot) = {
+                let st = lock.lock().expect("state");
+                (st.cfg_raw.clone(), st.active_slot)
+            };
+            let blob = match cached {
+                Some(b) => Ok(b),
+                None => config_io::read_config(device, pad, slot),
+            };
+            match blob.and_then(|b| {
+                let mut st = lock.lock().expect("state");
+                st.cfg_raw = Some(b.clone());
+                drop(st);
+                profiles::save_profile(&name, &b)
+            }) {
+                Ok(v) => v,
+                Err(e) => json!({"ok": false, "error": e}),
+            }
+        }
+        HidRequest::HostProfileLoad { name } => {
+            let slot = {
+                let st = lock.lock().expect("state");
+                st.active_slot
+            };
+            match profiles::load_profile_blob(&name) {
+                Ok(blob) => match config_io::write_config(device, pad, &blob, slot, true, None)
+                {
+                    Ok(()) => {
+                        let summary = config_io::config_summary_json(&blob);
+                        let mut st = lock.lock().expect("state");
+                        st.cfg_raw = Some(blob);
+                        json!({"ok": true, "name": name, "config": summary, "slot": slot})
+                    }
+                    Err(e) => json!({"ok": false, "error": e}),
+                },
+                Err(e) => json!({"ok": false, "error": e}),
+            }
+        }
+        HidRequest::GyroMouse {
+            enable,
+            sens,
+            deadzone,
+        } => {
+            let (sens_val, dz) = {
                 let mut st = lock.lock().expect("state");
                 if let Some(s) = sens {
                     st.gyro_mouse_sens = s;
@@ -182,14 +424,18 @@ fn fulfill(
                 if st.gyro_mouse_sens <= 0.0 {
                     st.gyro_mouse_sens = 0.02;
                 }
-                st.gyro_mouse_sens
+                (st.gyro_mouse_sens, deadzone.unwrap_or(40))
             };
             if enable {
                 match mouse.as_mut() {
-                    Some(m) => m.set_sens(sens_val),
+                    Some(m) => {
+                        m.set_sens(sens_val);
+                        m.set_deadzone(dz);
+                    }
                     None => match GyroMouse::create(enumerate::VID, enumerate::PID) {
                         Ok(mut m) => {
                             m.set_sens(sens_val);
+                            m.set_deadzone(dz);
                             *mouse = Some(m);
                         }
                         Err(e) => {
@@ -205,7 +451,7 @@ fn fulfill(
                 }
                 let mut st = lock.lock().expect("state");
                 st.gyro_mouse = true;
-                json!({"ok": true, "enable": true, "sens": st.gyro_mouse_sens})
+                json!({"ok": true, "enable": true, "sens": st.gyro_mouse_sens, "deadzone": dz})
             } else {
                 *mouse = None;
                 let mut st = lock.lock().expect("state");
@@ -227,6 +473,7 @@ fn main() {
         .init();
 
     let state = state::new_shared();
+    let actions = Arc::new(std::sync::Mutex::new(button_actions::ActionPlayer::new()));
     {
         let (lock, _) = &*state;
         let mut st = lock.lock().expect("state");
@@ -235,14 +482,20 @@ fn main() {
     let sock = ipc::default_socket_path();
 
     let ipc_state = state.clone();
+    let ipc_actions = Arc::clone(&actions);
     let ipc_path = sock.clone();
     std::thread::spawn(move || {
-        if let Err(e) = ipc::serve(&ipc_path, ipc_state) {
+        if let Err(e) = ipc::serve(&ipc_path, ipc_state, ipc_actions) {
             warn!(error = %e, "ipc server exited");
         }
     });
 
     info!("flydigi-vader4d (rust) starting");
+    {
+        let (lock, _) = &*state;
+        let mut st = lock.lock().expect("state");
+        fw_update::fetch_catalog(&mut st);
+    }
     loop {
         let Some(iface) = find_input_interface() else {
             {
@@ -346,7 +599,18 @@ fn main() {
                 Ok(n) => {
                     let data = &buf[..n];
                     if let Some(rep) = report::parse_v1(data) {
-                        if let Err(e) = pad.publish(&rep) {
+                        let suppress = {
+                            let mut ap = actions.lock().expect("actions");
+                            ap.on_report(
+                                &rep.buttons,
+                                rep.hat_x,
+                                rep.hat_y,
+                                rep.lt,
+                                rep.rt,
+                            );
+                            ap.overlay_report_names()
+                        };
+                        if let Err(e) = pad.publish_with_suppress(&rep, &suppress) {
                             warn!(error = %e, "uinput publish failed");
                         }
                         if let Some(m) = mouse.as_mut() {
@@ -361,13 +625,15 @@ fn main() {
                         st.device_id = Some(data[3]);
                         let fw_l = data[9];
                         let fw_h = data[10];
-                        st.firmware = Some(format!(
+                        let fw = format!(
                             "{}.{}.{}.{}",
                             (fw_h >> 4) & 0xF,
                             fw_h & 0xF,
                             (fw_l >> 4) & 0xF,
                             fw_l & 0xF
-                        ));
+                        );
+                        let fw_changed = st.firmware.as_deref() != Some(fw.as_str());
+                        st.firmware = Some(fw);
                         st.battery = Some(match data[11] {
                             4 => 100,
                             3 => 75,
@@ -375,6 +641,9 @@ fn main() {
                             1 => 25,
                             _ => 0,
                         });
+                        if fw_changed {
+                            fw_update::reevaluate_update(&mut st);
+                        }
                     } else if n >= PACKET_LEN {
                         // ignore other vendor replies
                     }

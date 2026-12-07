@@ -487,6 +487,89 @@ fn decode_one_macro(data: &[u8]) -> Option<OnboardMacro> {
     })
 }
 
+/// Encode onboard macros into the 540-byte `[230, 770)` region — SS3 `getMacroByteArray`.
+#[must_use]
+pub fn encode_macros(macros: &[OnboardMacro]) -> Vec<u8> {
+    let macros: Vec<&OnboardMacro> = macros.iter().take(5).filter(|m| !m.steps.is_empty()).collect();
+    let mut out = vec![0u8; 6];
+    out[0] = macros.len() as u8;
+    // Offsets: first stays 0 at out[1]; subsequent at out[j+2] = cumulative (steps+1).
+    let mut units: u8 = 0;
+    for (j, m) in macros.iter().enumerate() {
+        if j + 1 < macros.len() {
+            units = units.saturating_add((m.steps.len() as u8).saturating_add(1));
+            out[j + 2] = units;
+        }
+    }
+    for m in &macros {
+        let count = m.steps.len().min(u16::MAX as usize) as u16;
+        let [count_l, count_h] = count.to_le_bytes();
+        out.push(m.btn);
+        out.push(count_l);
+        out.push(count_h);
+        out.push(m.trigger_type);
+        for s in &m.steps {
+            let ticks = (s.trigger_time_ms / 8).min(u32::from(u16::MAX)) as u16;
+            let [lo, hi] = ticks.to_le_bytes();
+            out.push(lo);
+            out.push(hi);
+            out.push(s.btn);
+            out.push(s.state);
+        }
+    }
+    out
+}
+
+/// Write encoded macros into blob `[230, 770)`, zero-filling the rest of the region.
+pub fn patch_macros(blob: &mut [u8], macros: &[OnboardMacro]) {
+    if blob.len() < MACRO_END {
+        return;
+    }
+    let enc = encode_macros(macros);
+    let region = &mut blob[MACRO_OFFSET..MACRO_END];
+    region.fill(0);
+    let n = enc.len().min(region.len());
+    region[..n].copy_from_slice(&enc[..n]);
+}
+
+/// Parse macros from IPC JSON (`[{btn, trigger_type, steps:[{time_ms,btn,state}]}]`).
+#[must_use]
+pub fn macros_from_json(v: &Value) -> Vec<OnboardMacro> {
+    let Some(arr) = v.as_array() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for m in arr {
+        let btn = m.get("btn").and_then(Value::as_u64).unwrap_or(0) as u8;
+        let trigger_type = m.get("trigger_type").and_then(Value::as_u64).unwrap_or(0) as u8;
+        let steps = m
+            .get("steps")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .map(|s| MacroStep {
+                        trigger_time_ms: s
+                            .get("time_ms")
+                            .or_else(|| s.get("trigger_time_ms"))
+                            .and_then(Value::as_u64)
+                            .unwrap_or(0) as u32,
+                        btn: s.get("btn").and_then(Value::as_u64).unwrap_or(0) as u8,
+                        state: s.get("state").and_then(Value::as_u64).unwrap_or(1) as u8,
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        if !steps.is_empty() {
+            out.push(OnboardMacro {
+                btn,
+                trigger_type,
+                steps,
+            });
+        }
+    }
+    out
+}
+
 #[must_use]
 pub fn version(blob: &[u8]) -> Option<(u8, u8)> {
     if blob.len() < 2 {
@@ -683,20 +766,33 @@ pub fn patch_feel(blob: &mut [u8], msg: &Value) {
             if let Some(ms) = tm.get("main_switch").and_then(Value::as_bool) {
                 blob[TRIGGER_MOTOR_OFFSET] = u8::from(!ms);
             }
-            // Scale shortcuts: trigger_motor.left.scale / .right.scale → line gear.
-            if let Some(scale) = tm
-                .pointer("/left/scale")
-                .or_else(|| tm.pointer("/left/line/scale"))
-                .and_then(Value::as_u64)
-            {
-                blob[TRIGGER_MOTOR_OFFSET + 6] = scale as u8;
-            }
-            if let Some(scale) = tm
-                .pointer("/right/scale")
-                .or_else(|| tm.pointer("/right/line/scale"))
-                .and_then(Value::as_u64)
-            {
-                blob[TRIGGER_MOTOR_OFFSET + 20] = scale as u8;
+            // Line-gear shortcuts (SS Trigger Amplitude / Intensity). Paths:
+            // trigger_motor.left|right.scale|min|max or …/line/….
+            for (side, scale_off, min_off, max_off) in [
+                ("left", 6usize, 2usize, 3usize),
+                ("right", 20usize, 16usize, 17usize),
+            ] {
+                if let Some(scale) = tm
+                    .pointer(&format!("/{side}/scale"))
+                    .or_else(|| tm.pointer(&format!("/{side}/line/scale")))
+                    .and_then(Value::as_u64)
+                {
+                    blob[TRIGGER_MOTOR_OFFSET + scale_off] = scale as u8;
+                }
+                if let Some(min) = tm
+                    .pointer(&format!("/{side}/min"))
+                    .or_else(|| tm.pointer(&format!("/{side}/line/min")))
+                    .and_then(Value::as_u64)
+                {
+                    blob[TRIGGER_MOTOR_OFFSET + min_off] = min as u8;
+                }
+                if let Some(max) = tm
+                    .pointer(&format!("/{side}/max"))
+                    .or_else(|| tm.pointer(&format!("/{side}/line/max")))
+                    .and_then(Value::as_u64)
+                {
+                    blob[TRIGGER_MOTOR_OFFSET + max_off] = max as u8;
+                }
             }
         }
         if let Some(at) = msg.get("auto_trigger") {
@@ -820,9 +916,73 @@ mod tests {
     }
 
     #[test]
+    fn macros_encode_roundtrip() {
+        let macros = vec![OnboardMacro {
+            btn: 18, // M1
+            trigger_type: 0,
+            steps: vec![
+                MacroStep {
+                    trigger_time_ms: 0,
+                    btn: 4,
+                    state: 1,
+                },
+                MacroStep {
+                    trigger_time_ms: 80,
+                    btn: 4,
+                    state: 0,
+                },
+            ],
+        }];
+        let mut blob = vec![0u8; BLOB_LEN_V13];
+        blob[0] = 1;
+        blob[1] = 3;
+        patch_macros(&mut blob, &macros);
+        let back = onboard_macros(&blob);
+        assert_eq!(back, macros);
+        // Two macros: offsets use cumulative (steps+1) units.
+        let macros2 = vec![
+            macros[0].clone(),
+            OnboardMacro {
+                btn: 19,
+                trigger_type: 0,
+                steps: vec![MacroStep {
+                    trigger_time_ms: 16,
+                    btn: 5,
+                    state: 1,
+                }],
+            },
+        ];
+        patch_macros(&mut blob, &macros2);
+        assert_eq!(onboard_macros(&blob), macros2);
+    }
+
+    #[test]
     fn patch_feel_deadzone() {
         let mut blob = load_slot0_fixture();
         patch_feel(&mut blob, &json!({"left_stick": {"zero": 7}}));
         assert_eq!(stick_curves(&blob).unwrap().0.deadzone, 7);
+    }
+
+    #[test]
+    fn patch_feel_trigger_amplitude() {
+        let mut blob = load_slot0_fixture();
+        patch_feel(
+            &mut blob,
+            &json!({
+                "trigger_motor": {
+                    "main_switch": true,
+                    "left": {"min": 12, "max": 32, "scale": 60},
+                    "right": {"min": 12, "max": 32, "scale": 60},
+                }
+            }),
+        );
+        let tm = trigger_motors(&blob).unwrap();
+        assert!(tm.main_on());
+        assert_eq!(tm.left_line.min, 12);
+        assert_eq!(tm.left_line.max, 32);
+        assert_eq!(tm.left_line.scale, 60);
+        assert_eq!(tm.right_line.min, 12);
+        assert_eq!(tm.right_line.max, 32);
+        assert_eq!(tm.right_line.scale, 60);
     }
 }

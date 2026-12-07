@@ -133,8 +133,40 @@ pub fn find_input_interface() -> Option<HidInterface> {
         .iter()
         .find(|i| i.bus == "usb" && i.interface_number == 2)
         .cloned()
+        .or_else(|| {
+            // Fallback: usage page FFA0 (config/input), not FFEF (OTA).
+            ifaces.iter().find(|i| hid_usage_page(&i.hidraw) == Some(0xFFA0)).cloned()
+        })
         .or_else(|| ifaces.iter().find(|i| i.bus == "bluetooth").cloned())
         .or_else(|| ifaces.into_iter().next())
+}
+
+fn hid_usage_page(hidraw: &Path) -> Option<u16> {
+    // /dev/hidrawN → /sys/class/hidraw/hidrawN/device/report_descriptor
+    let name = hidraw.file_name()?.to_str()?;
+    let rd = Path::new("/sys/class/hidraw").join(name).join("device/report_descriptor");
+    let bytes = fs::read(rd).ok()?;
+    // Look for Usage Page (2-byte) item: 0x06, lo, hi
+    bytes.windows(3).find_map(|w| {
+        if w[0] == 0x06 {
+            Some(u16::from(w[1]) | (u16::from(w[2]) << 8))
+        } else {
+            None
+        }
+    })
+}
+
+/// USB OTA channel — usage page **FFEF** (IF3). Never the IF2/FFA0 daemon node.
+#[must_use]
+pub fn find_ota_interface() -> Option<HidInterface> {
+    list_vader4_interfaces()
+        .into_iter()
+        .find(|i| i.bus == "usb" && hid_usage_page(&i.hidraw) == Some(0xFFEF))
+        .or_else(|| {
+            list_vader4_interfaces()
+                .into_iter()
+                .find(|i| i.bus == "usb" && i.interface_number == 3)
+        })
 }
 
 #[cfg(test)]

@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag to build (e.g. v0.1.0)"
+        description: "Tag to build (e.g. v0.2.0)"
         required: true
-        default: "v0.1.0"
+        default: "v0.2.0"
 
 permissions:
   contents: write
@@ -31,38 +31,28 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
 
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
 
-      - name: Install build deps
+      - name: Install Slint/Qt build deps
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            dpkg-dev rpm python3-evdev binutils xz-utils curl
+            build-essential pkg-config libfontconfig1-dev \
+            libxkbcommon-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev \
+            libxcb-xfixes0-dev libgl1-mesa-dev \
+            qtbase5-dev qtbase5-private-dev qtdeclarative5-dev
 
-      - name: Build .deb packages
-        run: ./packaging/build-deb-simple.sh
-
-      - name: Build .rpm packages
-        run: |
-          if command -v rpmbuild >/dev/null; then
-            ./packaging/build-rpm.sh || echo "rpm build skipped/failed"
-          fi
-
-      - name: Build AppImage
-        run: |
-          chmod +x packaging/companion/appimage/build-appimage.sh
-          ./packaging/companion/appimage/build-appimage.sh || echo "AppImage build skipped/failed"
+      - name: Build Rust release binaries
+        run: cargo build --release -p flydigi-daemon -p flydigi-ui --locked
 
       - name: Collect artifacts
         id: arts
         run: |
           mkdir -p dist
-          ls -la dist || true
-          # Source tarball matching GitHub archive layout
           VER="${{ steps.ver.outputs.version }}"
+          install -m755 target/release/flydigi-vader4d "dist/flydigi-vader4d-${VER}-x86_64-linux"
+          install -m755 target/release/flydigi-spacestation "dist/flydigi-spacestation-${VER}-x86_64-linux"
           git archive --format=tar.gz --prefix="flydigi-spacestation-linux-${VER}/" \
             -o "dist/flydigi-spacestation-linux-${VER}.tar.gz" HEAD
           ls -la dist
@@ -74,26 +64,25 @@ jobs:
           TAG="${{ steps.ver.outputs.tag }}"
           VER="${{ steps.ver.outputs.version }}"
           NOTES="$(cat <<EOF
-          ## Vader Companion / flydigi-vader4d ${VER}
+          ## Flydigi Space Station Linux ${VER} (Rust rewrite)
 
-          ### Packages
-          - \`flydigi-vader4d\` — driver + udev + user systemd unit
-          - \`vader-companion\` — Qt companion UI
+          Primary stack is now Rust:
+          - \`flydigi-vader4d\` — hidraw daemon + uinput + JSON IPC
+          - \`flydigi-spacestation\` — Slint UI (Space Station chrome for Vader 4 Pro)
 
-          ### Install (Debian/Ubuntu via personal APT)
+          ### Binaries
+          - \`flydigi-vader4d-${VER}-x86_64-linux\`
+          - \`flydigi-spacestation-${VER}-x86_64-linux\`
+
+          ### Run from source / binaries
           \`\`\`sh
-          curl -fsSL https://jochemkuipers.github.io/apt-repo/jochem.sources \\
-            | sudo tee /etc/apt/sources.list.d/jochem.sources
-          sudo apt update
-          sudo apt install flydigi-vader4d vader-companion
-          systemctl --user enable --now flydigi-vader4d.service
+          # udev (once)
+          sudo cp udev/*.rules /etc/udev/rules.d/ && sudo udevadm control --reload
+          ./flydigi-vader4d-${VER}-x86_64-linux &
+          ./flydigi-spacestation-${VER}-x86_64-linux
           \`\`\`
 
-          ### Arch (AUR)
-          \`\`\`sh
-          yay -S flydigi-vader4d vader-companion
-          systemctl --user enable --now flydigi-vader4d.service
-          \`\`\`
+          Distro packages (AUR / .deb / .rpm) still stage the legacy Python tree; use these Rust binaries or \`cargo build --release\` until packaging catches up.
           EOF
           )"
           if gh release view "$TAG" >/dev/null 2>&1; then

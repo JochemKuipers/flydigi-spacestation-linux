@@ -149,24 +149,60 @@ impl PadUInput {
     }
 
     pub fn publish(&mut self, report: &V1Report) -> io::Result<()> {
+        self.publish_with_suppress(report, &std::collections::HashSet::new())
+    }
+
+    pub fn publish_with_suppress(
+        &mut self,
+        report: &V1Report,
+        suppress: &std::collections::HashSet<&str>,
+    ) -> io::Result<()> {
         let mut events = Vec::new();
         for (name, code) in btn_map() {
-            let val = i32::from(report.buttons.get(name).copied().unwrap_or(false));
+            let val = if suppress.contains(name) {
+                0
+            } else {
+                i32::from(report.buttons.get(name).copied().unwrap_or(false))
+            };
             let key = name;
             if self.last.get(key).copied() != Some(val) {
                 events.push(InputEvent::new(EventType::KEY.0, code.code(), val));
                 self.last.insert(key, val);
             }
         }
+        let mut hat_x = i32::from(report.hat_x);
+        let mut hat_y = i32::from(report.hat_y);
+        if suppress.contains("hat_left") && hat_x < 0 {
+            hat_x = 0;
+        }
+        if suppress.contains("hat_right") && hat_x > 0 {
+            hat_x = 0;
+        }
+        if suppress.contains("hat_up") && hat_y < 0 {
+            hat_y = 0;
+        }
+        if suppress.contains("hat_down") && hat_y > 0 {
+            hat_y = 0;
+        }
+        let lt = if suppress.contains("lt") {
+            0
+        } else {
+            i32::from(report.lt)
+        };
+        let rt = if suppress.contains("rt") {
+            0
+        } else {
+            i32::from(report.rt)
+        };
         for (axis, value, key) in [
             (AbsoluteAxisCode::ABS_X, i32::from(report.lx), "lx"),
             (AbsoluteAxisCode::ABS_Y, i32::from(report.ly), "ly"),
             (AbsoluteAxisCode::ABS_RX, i32::from(report.rx), "rx"),
             (AbsoluteAxisCode::ABS_RY, i32::from(report.ry), "ry"),
-            (AbsoluteAxisCode::ABS_Z, i32::from(report.lt), "lt"),
-            (AbsoluteAxisCode::ABS_RZ, i32::from(report.rt), "rt"),
-            (AbsoluteAxisCode::ABS_HAT0X, i32::from(report.hat_x), "hx"),
-            (AbsoluteAxisCode::ABS_HAT0Y, i32::from(report.hat_y), "hy"),
+            (AbsoluteAxisCode::ABS_Z, lt, "lt"),
+            (AbsoluteAxisCode::ABS_RZ, rt, "rt"),
+            (AbsoluteAxisCode::ABS_HAT0X, hat_x, "hx"),
+            (AbsoluteAxisCode::ABS_HAT0Y, hat_y, "hy"),
         ] {
             if self.last.get(key).copied() != Some(value) {
                 events.push(InputEvent::new(EventType::ABSOLUTE.0, axis.0, value));
