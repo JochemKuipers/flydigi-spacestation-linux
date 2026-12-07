@@ -1,3 +1,10 @@
+flydigi-vader (0.2.1-1) unstable; urgency=medium
+
+  * Fix AUR/makepkg: disable LTO for ring; build driver without UI.
+  * Slint native widgets via Qt6; stage.sh builds crates selectively.
+
+ -- jochem-kuipers <jochem@localhost>  Mon, 07 Dec 2026 19:52:00 +0100
+
 flydigi-vader (0.2.0-1) unstable; urgency=medium
 
   * Rust rewrite: ship flydigi-vader4d and flydigi-spacestation binaries.

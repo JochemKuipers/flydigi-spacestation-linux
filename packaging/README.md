@@ -16,12 +16,13 @@ Version is read from [`../VERSION`](../VERSION).
 ## CI / release
 
 - **CI** (push/PR): `cargo test` / clippy + stage + simple `.deb` smoke
-- **Release** (tag `v*`): build → package → publish artifacts to the GitHub Release
+- **Release** (tag `v*`): build → package → GitHub Release → AUR (`packaging/aur/publish.sh`)
 
 ```
-build  →  package (stage.sh + .deb + FHS tarballs)  →  publish
+build  →  package (stage.sh + .deb + FHS tarballs)  →  publish  →  aur
 ```
 
+AUR auto-publish needs repo secret `AUR_SSH_PRIVATE_KEY` = the existing **AUR Key** from 1Password (already registered on the AUR account). Set repo variable `AUR_PUBLISH=false` to disable.
 ## Quick local stage
 
 ```bash
@@ -32,12 +33,18 @@ build  →  package (stage.sh + .deb + FHS tarballs)  →  publish
 ## AUR
 
 ```bash
-cd packaging/aur/flydigi-vader4d && makepkg -si
-cd ../flydigi-spacestation && makepkg -si
+yay -S flydigi-vader4d flydigi-spacestation
 systemctl --user enable --now flydigi-vader4d.service
 flydigi-spacestation
 ```
 
+Manual push (same path CI uses):
+
+```bash
+./packaging/aur/publish.sh          # reads VERSION
+./packaging/aur/publish.sh 0.2.0    # or explicit
+AUR_DRY_RUN=1 ./packaging/aur/publish.sh   # prepare only
+```
 ## Debian / Ubuntu
 
 ```bash

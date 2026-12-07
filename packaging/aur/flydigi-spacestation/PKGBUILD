@@ -1,6 +1,6 @@
-# Maintainer: Jochem Kuipers <jochem@localhost>
+# Maintainer: BanzaiBrotha
 pkgname=flydigi-spacestation
-pkgver=0.2.0
+pkgver=0.2.1
 pkgrel=1
 pkgdesc='Flydigi Space Station for Linux — configure Vader 4 Pro'
 arch=('x86_64')
@@ -18,12 +18,13 @@ makedepends=(
   'rust'
   'git'
   'pkgconf'
-  'qt5-base'
-  'qt5-declarative'
+  'qt6-base'
+  'qt6-declarative'
 )
 provides=('vader-companion')
-conflicts=('vader-companion')
 replaces=('vader-companion')
+# ring's C/asm objects break under makepkg's CFLAGS -flto=auto + rust-lld.
+options=('!lto')
 source=("$pkgname-$pkgver.tar.gz::https://github.com/JochemKuipers/flydigi-spacestation-linux/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('SKIP')
 
@@ -33,7 +34,7 @@ prepare() {
 
 build() {
   cd "$srcdir/$pkgname-$pkgver"
-  # Daemon binary may already be built by a prior package; stage companion only.
+  export QMAKE="${QMAKE:-qmake6}"
   ./packaging/stage.sh companion --force-build --out "$srcdir/stage-companion"
 }
 

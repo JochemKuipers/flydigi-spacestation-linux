@@ -34,7 +34,7 @@ jobs:
             build-essential pkg-config libfontconfig1-dev \
             libxkbcommon-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev \
             libxcb-xfixes0-dev libgl1-mesa-dev \
-            qtbase5-dev qtbase5-private-dev qtdeclarative5-dev \
+            qt6-base-dev qt6-base-private-dev qt6-declarative-dev \
             binutils xz-utils
       - name: Stage FHS + simple debs
         run: |

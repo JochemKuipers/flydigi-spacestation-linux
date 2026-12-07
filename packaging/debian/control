@@ -13,9 +13,9 @@ pkg-config,
  libxcb-shape0-dev,
  libxcb-xfixes0-dev,
  libgl1-mesa-dev,
- qtbase5-dev,
- qtbase5-private-dev,
- qtdeclarative5-dev
+ qt6-base-dev,
+ qt6-base-private-dev,
+ qt6-declarative-dev
 Standards-Version: 4.6.2
 Homepage: https://github.com/JochemKuipers/flydigi-spacestation-linux
 Rules-Requires-Root: no

@@ -1326,14 +1326,14 @@ checksum = "98de4bbd547a563b716d8dfa9aad1cb19bfab00f4fa09a6a4ed21dbcf44ce9c4"
 
 [[package]]
 name = "flydigi-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "flydigi-daemon"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "evdev",
  "flydigi-core",
@@ -1350,7 +1350,7 @@ dependencies = [
 
 [[package]]
 name = "flydigi-ui"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "flydigi-core",
  "serde_json",

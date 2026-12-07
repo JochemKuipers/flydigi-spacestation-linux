@@ -21,7 +21,7 @@ Native Linux support for the Flydigi Vader 4 Pro **without** Xbox/XInput spoofin
 
 - Linux with `hidraw` + `uinput`
 - Rust stable (edition 2021) for building from source
-- Slint UI: fontconfig + X11/xkbcommon (+ Qt5 widgets style optional)
+- Slint UI: fontconfig + X11/xkbcommon (+ Qt6 widgets style optional)
 - Controller in **PC/DInput** mode (blue LED)
 - Dongle or wired USB `04b4:2412` (for config/LED/rumble), and/or BT `d7d7:0041`
 

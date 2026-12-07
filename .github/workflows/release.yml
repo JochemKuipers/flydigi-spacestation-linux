@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag to build (e.g. v0.2.0)"
+        description: "Tag to build (e.g. v0.2.1)"
         required: true
-        default: "v0.2.0"
+        default: "v0.2.1"
 
 permissions:
   contents: write
@@ -44,7 +44,7 @@ jobs:
             build-essential pkg-config libfontconfig1-dev \
             libxkbcommon-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev \
             libxcb-xfixes0-dev libgl1-mesa-dev \
-            qtbase5-dev qtbase5-private-dev qtdeclarative5-dev
+            qt6-base-dev qt6-base-private-dev qt6-declarative-dev
 
       - name: cargo build --release
         run: cargo build --release -p flydigi-daemon -p flydigi-ui --locked
@@ -130,6 +130,13 @@ jobs:
           flydigi-spacestation
           \`\`\`
 
+          ### Install (AUR)
+          \`\`\`sh
+          yay -S flydigi-vader4d flydigi-spacestation
+          systemctl --user enable --now flydigi-vader4d.service
+          flydigi-spacestation
+          \`\`\`
+
           Local/AUR packaging uses \`packaging/stage.sh\` (same FHS layout as CI).
           EOF
           )"
@@ -139,3 +146,26 @@ jobs:
           else
             gh release create "$TAG" dist/* --title "v${VER}" --notes "$NOTES"
           fi
+
+  aur:
+    needs: [build, publish]
+    runs-on: ubuntu-latest
+    if: ${{ vars.AUR_PUBLISH != 'false' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - name: Publish to AUR
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          AUR_SYNC_TEMPLATES: "0"
+          VER: ${{ needs.build.outputs.version }}
+        run: |
+          if [ -z "$AUR_SSH_PRIVATE_KEY" ]; then
+            echo "AUR_SSH_PRIVATE_KEY secret missing; skip AUR publish"
+            exit 0
+          fi
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends git openssh-client curl
+          ./packaging/aur/publish.sh "$VER"

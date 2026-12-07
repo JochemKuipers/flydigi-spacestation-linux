@@ -1,5 +1,5 @@
 Name:           flydigi-vader
-Version:        0.2.0
+Version:        0.2.1
 Release:        1%{?dist}
 Summary:        Flydigi Vader 4 Pro Linux driver and Space Station UI
 License:        MIT
@@ -12,8 +12,8 @@ BuildRequires:  fontconfig-devel
 BuildRequires:  libxkbcommon-devel
 BuildRequires:  libxcb-devel
 BuildRequires:  mesa-libGL-devel
-BuildRequires:  qt5-qtbase-devel
-BuildRequires:  qt5-qtdeclarative-devel
+BuildRequires:  qt6-qtbase-devel
+BuildRequires:  qt6-qtdeclarative-devel
 
 %description
 Metapackage split into flydigi-vader4d and flydigi-spacestation.
@@ -69,6 +69,9 @@ udevadm trigger >/dev/null 2>&1 || :
 echo "Enable the driver with: systemctl --user enable --now flydigi-vader4d.service"
 
 %changelog
+* Mon Dec 07 2026 jochem-kuipers <jochem@localhost> - 0.2.1-1
+- Fix makepkg LTO/ring; driver-only stage; Qt6 for Slint native widgets.
+
 * Mon Dec 07 2026 jochem-kuipers <jochem@localhost> - 0.2.0-1
 - Rust rewrite: flydigi-vader4d + flydigi-spacestation; drop Python packaging.
 
