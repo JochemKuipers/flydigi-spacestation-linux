@@ -208,20 +208,53 @@ def _motion_axes(accel: tuple[int, int, int], gyro: tuple[int, int, int]) -> tup
     return (ax, ay, az), (gx, gy, gz)
 
 
+def poll_device():
+    """Non-blocking. Return ('usb', HidInterface), ('bt', InputDevice), or None."""
+    iface = find_input_interface()
+    if iface is not None and iface.bus != "bluetooth":
+        return ("usb", iface)
+    ev = find_bt_evdev()
+    if ev is not None:
+        return ("bt", ev)
+    return None
+
+
+def detect_xinput_vader() -> bool:
+    """True if a Flydigi pad is enumerating as Xbox 360 (045e:028e) — wrong mode."""
+    root = Path("/sys/bus/usb/devices")
+    if not root.is_dir():
+        return False
+    for d in root.iterdir():
+        try:
+            vid = (d / "idVendor").read_text(encoding="utf-8").strip()
+            pid = (d / "idProduct").read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if vid != "045e" or pid != "028e":
+            continue
+        mfg = ""
+        product = ""
+        try:
+            mfg = (d / "manufacturer").read_text(encoding="utf-8").strip()
+        except OSError:
+            pass
+        try:
+            product = (d / "product").read_text(encoding="utf-8").strip()
+        except OSError:
+            pass
+        blob = f"{mfg} {product}".lower()
+        if "flydigi" in blob or "vader" in blob:
+            return True
+    return False
+
+
 def wait_for_device(timeout: float | None = None):
     """Return ('usb', HidInterface) or ('bt', InputDevice)."""
     deadline = None if timeout is None else time.monotonic() + timeout
     while True:
-        iface = find_input_interface()
-        if iface is not None and iface.bus != "bluetooth":
-            return ("usb", iface)
-        ev = find_bt_evdev()
-        if ev is not None:
-            return ("bt", ev)
-        # BT hidraw present but evdev not ready yet — wait
-        if iface is not None and iface.bus == "bluetooth":
-            time.sleep(0.3)
-            continue
+        found = poll_device()
+        if found is not None:
+            return found
         if deadline is not None and time.monotonic() >= deadline:
             raise TimeoutError("Vader 4 Pro not found (USB IF2 or BT DInput)")
         time.sleep(0.5)
@@ -296,6 +329,7 @@ class Daemon:
         self._last: dict[str, object] = {}
         self._motion_last: dict[str, int] = {}
         self._info: DeviceInfo | None = None
+        self._xinput_warned = False
         self._clients: list[socket.socket] = []
         self._subscribers: set[socket.socket] = set()
         self._client_bufs: dict[socket.socket, bytearray] = {}
@@ -640,16 +674,20 @@ class Daemon:
 
     def _cmd_info(self, *, refresh: bool = False) -> dict[str, Any]:
         if self.dev is None and self.bt is None:
-            return {
-                "ok": True,
-                "info": {
-                    "connected": False,
-                    "name": None,
-                    "firmware": None,
-                    "battery": None,
-                    "transport": None,
-                },
+            info: dict[str, Any] = {
+                "connected": False,
+                "name": None,
+                "firmware": None,
+                "battery": None,
+                "transport": None,
             }
+            if detect_xinput_vader():
+                info["hint"] = (
+                    "Controller is in XInput mode (Xbox 045e:028e). "
+                    "Hold FN ◯ + A until the LED is blue (DInput / 04b4:2412)."
+                )
+                info["seen_mode"] = "xinput"
+            return {"ok": True, "info": info}
         if self.mode == "bt":
             return {
                 "ok": True,
@@ -934,8 +972,12 @@ class Daemon:
                     continue
                 self._handle_cmd(c, msg)
 
-    def open_device(self) -> None:
-        kind, obj = wait_for_device()
+    def open_device(self) -> bool:
+        """Try once to open USB IF2 or BT DInput. Return True if a device is open."""
+        found = poll_device()
+        if found is None:
+            return False
+        kind, obj = found
         self.mode = kind
         self._info = None
         self._last.clear()
@@ -946,6 +988,7 @@ class Daemon:
                 pass
             self.dev = None
         self.bt = None
+        self._xinput_warned = False
 
         if kind == "bt":
             from evdev import InputDevice
@@ -973,7 +1016,7 @@ class Daemon:
                 self.motion = None
                 self._motion_last.clear()
             self._broadcast_presence(True)
-            return
+            return True
 
         iface = obj
         print(
@@ -988,8 +1031,7 @@ class Daemon:
                 "check udev / plug cycle — retrying…",
                 flush=True,
             )
-            time.sleep(1.0)
-            return
+            return False
         if self.ui is None:
             self.ui = self._make_uinput(
                 vendor=VID,
@@ -1025,6 +1067,19 @@ class Daemon:
         except Exception as exc:  # noqa: BLE001
             print(f"flydigi-vader4d: config prefetch skipped ({exc})", flush=True)
         self._broadcast_presence(True)
+        return True
+
+    def _maybe_warn_xinput(self) -> None:
+        if self._xinput_warned:
+            return
+        if not detect_xinput_vader():
+            return
+        self._xinput_warned = True
+        print(
+            "flydigi-vader4d: Flydigi pad is in XInput (045e:028e) — "
+            "hold FN ◯ + A until LED is blue for DInput (04b4:2412)",
+            flush=True,
+        )
 
     def run(self) -> int:
         def _stop(*_a: object) -> None:
@@ -1034,8 +1089,10 @@ class Daemon:
         signal.signal(signal.SIGTERM, _stop)
 
         self._setup_socket()
+        self._xinput_warned = False
         print("flydigi-vader4d: waiting for USB IF2 or BT DInput…", flush=True)
-        self.open_device()
+        if not self.open_device():
+            self._maybe_warn_xinput()
 
         try:
             while not self.stop:
@@ -1049,10 +1106,6 @@ class Daemon:
                         pass
                 elif self.dev is not None:
                     src_fds.append(self.dev.fileno())
-                if not src_fds:
-                    time.sleep(0.2)
-                    self._reconnect()
-                    continue
                 ui_fd = self.ui.fd if self.ui is not None else None
                 fds = [
                     *src_fds,
@@ -1061,11 +1114,13 @@ class Daemon:
                 ]
                 if ui_fd is not None:
                     fds.append(ui_fd)
-                timeout = (
-                    0.015
-                    if self._rumble_until > time.monotonic() or self._ff_playing
-                    else 1.0
-                )
+                # Keep accepting IPC while waiting for a pad; poll often.
+                if not src_fds:
+                    timeout = 0.2
+                elif self._rumble_until > time.monotonic() or self._ff_playing:
+                    timeout = 0.015
+                else:
+                    timeout = 1.0
                 try:
                     r, _, _ = select.select(fds, [], [], timeout)
                 except (ValueError, OSError):
@@ -1081,6 +1136,15 @@ class Daemon:
                     self._accept()
                 if any(c.fileno() in r for c in self._clients):
                     self._service_clients()
+
+                if not src_fds:
+                    try:
+                        if self.open_device():
+                            continue
+                    except Exception as exc:  # noqa: BLE001
+                        print(f"flydigi-vader4d: open wait ({exc})", flush=True)
+                    self._maybe_warn_xinput()
+                    continue
 
                 if any(fd in r for fd in src_fds):
                     if self.mode == "bt" and self.bt is not None:
@@ -1138,10 +1202,12 @@ class Daemon:
         return 0
 
     def _reconnect(self) -> None:
+        """Drop the current pad and return; main loop keeps servicing IPC."""
         self._broadcast_presence(False)
         self._rumble_until = 0.0
         self._info = None
         self._cfg_raw = None
+        self._xinput_warned = False
         if self.dev:
             try:
                 self.dev.close()
@@ -1155,16 +1221,6 @@ class Daemon:
                 pass
             self.bt = None
         self._close_uinput()
-        while not self.stop:
-            try:
-                self.open_device()
-            except Exception as exc:  # noqa: BLE001
-                print(f"flydigi-vader4d: reconnect wait ({exc})", flush=True)
-                time.sleep(0.5)
-                continue
-            if self.dev is not None or self.bt is not None:
-                return
-            time.sleep(0.5)
 
     def _cleanup(self) -> None:
         for c in list(self._clients):

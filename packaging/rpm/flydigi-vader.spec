@@ -1,5 +1,5 @@
 Name:           flydigi-vader
-Version:        0.1.3
+Version:        0.1.4
 Release:        1%{?dist}
 Summary:        Flydigi Vader 4 Pro Linux driver and companion
 License:        MIT
@@ -64,6 +64,10 @@ udevadm trigger >/dev/null 2>&1 || :
 echo "Enable the driver with: systemctl --user enable --now flydigi-vader4d.service"
 
 %changelog
+* Mon Dec 07 2026 jochem-kuipers <jochem@localhost> - 0.1.4-1
+- Keep control socket alive while waiting for a pad; detect XInput Flydigi
+  and hint to switch to DInput (FN+A / blue LED).
+
 * Sun Oct 25 2026 jochem-kuipers <jochem@localhost> - 0.1.3-1
 - OTA start+finish so flashes do not leave the pad wedged; Companion can
   recover stuck update sessions; Windows VM capture tooling for SS USB traces.

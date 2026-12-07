@@ -805,10 +805,8 @@ class MainWindow(QMainWindow):
     # —— device ——
     @Slot()
     def _refresh_all(self) -> None:
-        resp = self._rpc("info")
-        if resp.get("ok"):
-            self._on_info(resp["info"])
-            self._sync_led_from_pad(quiet=False)
+        # Background so a stuck/old daemon never freezes the Overview button.
+        self._pull_info_quiet(refresh=True)
 
     @Slot(str)
     def _on_status(self, msg: str) -> None:
@@ -853,7 +851,10 @@ class MainWindow(QMainWindow):
         self.chip_fw.set_value("—")
         self.detail_name.setText("—")
         self.detail_mac.setText("")
-        self.detail_note.setText("Turn the controller on, or plug in USB / the dongle.")
+        note = "Turn the controller on, or plug in USB / the dongle."
+        if detail:
+            note = detail
+        self.detail_note.setText(note)
         self.live_pad.set_connected(False)
         self.feel_page.set_transport("unknown")
         self.buttons_page.set_transport("unknown")
@@ -888,7 +889,8 @@ class MainWindow(QMainWindow):
     @Slot(dict)
     def _on_info(self, info: dict) -> None:
         if info.get("connected") is False:
-            self._set_pad_alive(False)
+            hint = info.get("hint")
+            self._set_pad_alive(False, detail=str(hint) if hint else None)
             return
         transport = info.get("transport") or info.get("connection_type") or ""
         if transport == "bluetooth" or str(info.get("hid", "")).startswith("d7d7"):

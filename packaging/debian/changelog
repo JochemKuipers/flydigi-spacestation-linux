@@ -1,3 +1,11 @@
+flydigi-vader (0.1.4-1) unstable; urgency=medium
+
+  * Keep the control socket responsive while waiting for a pad so Companion
+    Refresh no longer hangs when the controller is offline or in XInput.
+  * Detect Flydigi XInput (045e:028e) and surface a DInput switch hint.
+
+ -- jochem-kuipers <jochem@localhost>  Mon, 07 Dec 2026 12:56:00 +0100
+
 flydigi-vader (0.1.3-1) unstable; urgency=medium
 
   * OTA preflight/abort always sends finish so the pad is not left in update
