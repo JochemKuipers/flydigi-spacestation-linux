@@ -7,8 +7,8 @@ export CARGO_HOME ?= $(CURDIR)/debian/cargo-home
 	dh $@
 
 override_dh_auto_build:
-	python3 packaging/stage.py driver --force-build --out $(CURDIR)/debian/stage-driver
-	python3 packaging/stage.py companion --out $(CURDIR)/debian/stage-companion
+	./packaging/stage.sh driver --force-build --out $(CURDIR)/debian/stage-driver
+	./packaging/stage.sh companion --out $(CURDIR)/debian/stage-companion
 
 override_dh_auto_install:
 	mkdir -p debian/flydigi-vader4d debian/flydigi-spacestation

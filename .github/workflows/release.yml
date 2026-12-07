@@ -14,56 +14,102 @@ on:
 permissions:
   contents: write
 
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
-  release:
+  build:
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.ver.outputs.tag }}
+      version: ${{ steps.ver.outputs.version }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.inputs.tag || github.ref }}
 
-      - name: Set version
-        id: ver
+      - id: ver
         run: |
           TAG="${{ github.event.inputs.tag || github.ref_name }}"
           TAG="${TAG#refs/tags/}"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@stable
 
-      - name: Install Slint/Qt build deps
+      - name: Install build deps
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config libfontconfig1-dev \
             libxkbcommon-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev \
             libxcb-xfixes0-dev libgl1-mesa-dev \
-            qtbase5-dev qtbase5-private-dev qtdeclarative5-dev \
-            binutils xz-utils
+            qtbase5-dev qtbase5-private-dev qtdeclarative5-dev
 
-      - name: Stage FHS trees + collect artifacts
+      - name: cargo build --release
+        run: cargo build --release -p flydigi-daemon -p flydigi-ui --locked
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-binaries
+          path: |
+            target/release/flydigi-vader4d
+            target/release/flydigi-spacestation
+          if-no-files-found: error
+
+  package:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: rust-binaries
+          path: target/release
+
+      - name: Make binaries executable
+        run: chmod +x target/release/flydigi-vader4d target/release/flydigi-spacestation
+
+      - name: Stage FHS trees + .deb packages
+        run: ./packaging/build-deb-simple.sh --skip-build
+
+      - name: Collect dist artifacts
+        env:
+          VER: ${{ needs.build.outputs.version }}
         run: |
-          VER="${{ steps.ver.outputs.version }}"
-          python3 packaging/stage.py all --force-build
           mkdir -p dist
           install -m755 target/release/flydigi-vader4d "dist/flydigi-vader4d-${VER}-x86_64-linux"
           install -m755 target/release/flydigi-spacestation "dist/flydigi-spacestation-${VER}-x86_64-linux"
           tar -C build/stage-driver -czf "dist/flydigi-vader4d-${VER}-x86_64-linux-fhs.tar.gz" .
           tar -C build/stage-companion -czf "dist/flydigi-spacestation-${VER}-x86_64-linux-fhs.tar.gz" .
-          ./packaging/build-deb-simple.sh
           git archive --format=tar.gz --prefix="flydigi-spacestation-linux-${VER}/" \
             -o "dist/flydigi-spacestation-linux-${VER}.tar.gz" HEAD
           ls -la dist
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-dist
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    needs: [build, package]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-dist
+          path: dist
+
       - name: Create / update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.build.outputs.tag }}
+          VER: ${{ needs.build.outputs.version }}
         run: |
-          TAG="${{ steps.ver.outputs.tag }}"
-          VER="${{ steps.ver.outputs.version }}"
           NOTES="$(cat <<EOF
           ## Flydigi Space Station Linux ${VER}
 
@@ -73,8 +119,8 @@ jobs:
 
           ### Artifacts
           - Raw binaries (\`*-x86_64-linux\`)
-          - FHS stage tarballs (\`*-fhs.tar.gz\`) — unpack under \`/\` or inspect packaging
-          - \`.deb\` packages from \`packaging/build-deb-simple.sh\`
+          - FHS stage tarballs (\`*-fhs.tar.gz\`)
+          - \`.deb\` packages
           - Source tarball
 
           ### Install (deb)
@@ -84,7 +130,7 @@ jobs:
           flydigi-spacestation
           \`\`\`
 
-          AUR PKGBUILDs under \`packaging/aur/\` build the same trees via \`packaging/stage.py\`.
+          Local/AUR packaging uses \`packaging/stage.sh\` (same FHS layout as CI).
           EOF
           )"
           if gh release view "$TAG" >/dev/null 2>&1; then

@@ -2,7 +2,7 @@
 
 Continue on branch **`rust-rewrite`** (tagged **`v0.2.0`** Rust rewrite):  
 https://github.com/JochemKuipers/flydigi-spacestation-linux/tree/rust-rewrite  
-Primary binaries: `flydigi-vader4d` + `flydigi-spacestation`. Packaging (`stage.py`, AUR, deb, rpm, AppImage) stages those Rust binaries.
+Primary binaries: `flydigi-vader4d` + `flydigi-spacestation`. Packaging uses `packaging/stage.sh`; CI/release are GitHub Actions jobs.
 
 ## Rumble
 

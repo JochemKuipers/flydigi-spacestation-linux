@@ -12,7 +12,7 @@ rm -rf "$BUILD"
 mkdir -p "$APPDIR"
 
 echo "==> Staging Space Station into AppDir"
-python3 "$ROOT/packaging/stage.py" companion --force-build --out "$APPDIR"
+"$ROOT/packaging/stage.sh" companion --force-build --out "$APPDIR"
 
 mkdir -p "$APPDIR/usr/share/metainfo"
 cat >"$APPDIR/flydigi-spacestation.desktop" <<EOF

@@ -5,7 +5,7 @@ Maintainer: jochem-kuipers <jochem@localhost>
 Build-Depends: debhelper-compat (= 13),
  cargo,
  rustc,
- pkg-config,
+pkg-config,
  libfontconfig1-dev,
  libxkbcommon-dev,
  libxcb1-dev,

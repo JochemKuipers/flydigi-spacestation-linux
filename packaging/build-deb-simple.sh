@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Build .deb packages from staged FHS trees (Rust binaries).
 # Prefers dpkg-deb; falls back to tar+ar (works on Arch without the dpkg package).
+#
+# Usage: packaging/build-deb-simple.sh [--skip-build]
+#   --skip-build  assume release binaries already exist; only stage + pack
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 VERSION="$(cat "$ROOT/VERSION")"
@@ -11,6 +14,17 @@ case "$ARCH" in
   x86_64|amd64) ARCH=amd64 ;;
   aarch64|arm64) ARCH=arm64 ;;
 esac
+
+SKIP_BUILD=0
+for arg in "$@"; do
+  case "$arg" in
+    --skip-build) SKIP_BUILD=1 ;;
+    -h|--help)
+      sed -n '2,6p' "$0"
+      exit 0
+      ;;
+  esac
+done
 
 rm -rf "$BUILD"
 mkdir -p "$DIST" "$BUILD"
@@ -49,7 +63,7 @@ stage_and_pack() {
   local stage="$BUILD/stage-$name"
   local root="$BUILD/$name"
 
-  python3 "$ROOT/packaging/stage.py" "$what" --out "$stage"
+  "$ROOT/packaging/stage.sh" "$what" --out "$stage"
   rm -rf "$root"
   mkdir -p "$root"
   cp -a "$stage"/. "$root"/
@@ -84,8 +98,11 @@ EOF
   pack_deb "$root" "$DIST/${name}_${VERSION}-1_${ARCH}.deb"
 }
 
-# Build once, then stage both trees from the same release artifacts.
-python3 "$ROOT/packaging/stage.py" all --force-build
+if [[ "$SKIP_BUILD" -eq 1 ]]; then
+  "$ROOT/packaging/stage.sh" all
+else
+  "$ROOT/packaging/stage.sh" all --force-build
+fi
 
 stage_and_pack flydigi-vader4d driver \
   "udev" \

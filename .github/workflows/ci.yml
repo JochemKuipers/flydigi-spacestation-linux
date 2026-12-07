@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main, rust-rewrite]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Install build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libfontconfig1-dev \
+            libxkbcommon-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev \
+            libxcb-xfixes0-dev libgl1-mesa-dev \
+            qtbase5-dev qtbase5-private-dev qtdeclarative5-dev
+      - name: Test
+        run: cargo test --workspace --locked
+      - name: Clippy
+        run: cargo clippy -p flydigi-core -p flydigi-daemon --locked -- -D warnings
+
+  stage-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libfontconfig1-dev \
+            libxkbcommon-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev \
+            libxcb-xfixes0-dev libgl1-mesa-dev \
+            qtbase5-dev qtbase5-private-dev qtdeclarative5-dev \
+            binutils xz-utils
+      - name: Stage + simple debs
+        run: |
+          ./packaging/stage.sh all --force-build
+          ./packaging/build-deb-simple.sh --skip-build
+          test -x build/stage-driver/usr/bin/flydigi-vader4d
+          test -x build/stage-companion/usr/bin/flydigi-spacestation
+          ls -la dist/*.deb

@@ -1,7 +1,6 @@
 ROOT := $(abspath ..)
 VERSION := $(shell cat $(ROOT)/VERSION)
 BUILD := $(ROOT)/build
-PY ?= python3
 
 .PHONY: all clean stage stage-driver stage-companion aur-src
 
@@ -11,13 +10,13 @@ clean:
 	rm -rf $(BUILD)
 
 stage:
-	$(PY) $(ROOT)/packaging/stage.py all --force-build
+	$(ROOT)/packaging/stage.sh all --force-build
 
 stage-driver:
-	$(PY) $(ROOT)/packaging/stage.py driver --force-build
+	$(ROOT)/packaging/stage.sh driver --force-build
 
 stage-companion:
-	$(PY) $(ROOT)/packaging/stage.py companion --force-build
+	$(ROOT)/packaging/stage.sh companion --force-build
 
 # Produce staged tarballs PKGBUILDs can inspect locally.
 aur-src: stage

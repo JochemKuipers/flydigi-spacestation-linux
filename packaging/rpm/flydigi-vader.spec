@@ -7,7 +7,6 @@ URL:            https://github.com/JochemKuipers/flydigi-spacestation-linux
 Source0:        %{name}-%{version}.tar.gz
 BuildRequires:  cargo
 BuildRequires:  rust
-BuildRequires:  python3
 BuildRequires:  pkgconfig
 BuildRequires:  fontconfig-devel
 BuildRequires:  libxkbcommon-devel
@@ -39,8 +38,8 @@ Slint desktop app to configure lighting, feel, buttons, and firmware.
 %autosetup -n flydigi-spacestation-linux-%{version}
 
 %build
-python3 packaging/stage.py driver --force-build --out %{_builddir}/stage-driver
-python3 packaging/stage.py companion --out %{_builddir}/stage-companion
+./packaging/stage.sh driver --force-build --out %{_builddir}/stage-driver
+./packaging/stage.sh companion --out %{_builddir}/stage-companion
 
 %install
 rm -rf %{buildroot}
