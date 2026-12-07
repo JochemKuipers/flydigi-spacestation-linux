@@ -1,3 +1,11 @@
+flydigi-vader (0.2.0-1) unstable; urgency=medium
+
+  * Rust rewrite: ship flydigi-vader4d and flydigi-spacestation binaries.
+  * Replace Python/PySide6 vader-companion packaging with Slint UI.
+  * Stage via cargo build --release; no Python runtime dependency.
+
+ -- jochem-kuipers <jochem@localhost>  Mon, 07 Dec 2026 18:25:00 +0100
+
 flydigi-vader (0.1.4-1) unstable; urgency=medium
 
   * Keep the control socket responsive while waiting for a pad so Companion

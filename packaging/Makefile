@@ -11,17 +11,17 @@ clean:
 	rm -rf $(BUILD)
 
 stage:
-	$(PY) $(ROOT)/packaging/stage.py all
+	$(PY) $(ROOT)/packaging/stage.py all --force-build
 
 stage-driver:
-	$(PY) $(ROOT)/packaging/stage.py driver
+	$(PY) $(ROOT)/packaging/stage.py driver --force-build
 
 stage-companion:
-	$(PY) $(ROOT)/packaging/stage.py companion
+	$(PY) $(ROOT)/packaging/stage.py companion --force-build
 
-# Produce source tarballs PKGBUILDs can point at (local file:// builds).
+# Produce staged tarballs PKGBUILDs can inspect locally.
 aur-src: stage
 	mkdir -p $(BUILD)/aur
 	tar -C $(BUILD)/stage-driver -czf $(BUILD)/aur/flydigi-vader4d-$(VERSION).tar.gz .
-	tar -C $(BUILD)/stage-companion -czf $(BUILD)/aur/vader-companion-$(VERSION).tar.gz .
+	tar -C $(BUILD)/stage-companion -czf $(BUILD)/aur/flydigi-spacestation-$(VERSION).tar.gz .
 	@echo "AUR-style staged tarballs in $(BUILD)/aur/"

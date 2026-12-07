@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
-# Build .deb packages from staged FHS trees.
+# Build .deb packages from staged FHS trees (Rust binaries).
 # Prefers dpkg-deb; falls back to tar+ar (works on Arch without the dpkg package).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 VERSION="$(cat "$ROOT/VERSION")"
 DIST="$ROOT/dist"
 BUILD="$ROOT/build/deb-simple"
+ARCH="$(dpkg --print-architecture 2>/dev/null || uname -m)"
+case "$ARCH" in
+  x86_64|amd64) ARCH=amd64 ;;
+  aarch64|arm64) ARCH=arm64 ;;
+esac
 
 rm -rf "$BUILD"
 mkdir -p "$DIST" "$BUILD"
@@ -44,7 +49,7 @@ stage_and_pack() {
   local stage="$BUILD/stage-$name"
   local root="$BUILD/$name"
 
-  python3 "$ROOT/packaging/stage.py" "$what" --layout dist-packages --out "$stage"
+  python3 "$ROOT/packaging/stage.py" "$what" --out "$stage"
   rm -rf "$root"
   mkdir -p "$root"
   cp -a "$stage"/. "$root"/
@@ -56,7 +61,7 @@ Package: ${name}
 Version: ${VERSION}-1
 Section: utils
 Priority: optional
-Architecture: all
+Architecture: ${ARCH}
 Maintainer: Jochem Kuipers <jochem@localhost>
 Installed-Size: ${installed_size}
 Depends: ${depends}
@@ -76,15 +81,18 @@ fi
 EOF
     chmod 755 "$root/DEBIAN/postinst"
   fi
-  pack_deb "$root" "$DIST/${name}_${VERSION}-1_all.deb"
+  pack_deb "$root" "$DIST/${name}_${VERSION}-1_${ARCH}.deb"
 }
 
+# Build once, then stage both trees from the same release artifacts.
+python3 "$ROOT/packaging/stage.py" all --force-build
+
 stage_and_pack flydigi-vader4d driver \
-  "python3, python3-evdev, udev" \
+  "udev" \
   "Userspace DInput driver for Flydigi Vader 4 Pro"
 
-stage_and_pack vader-companion companion \
-  "python3, python3-evdev, python3-pyside6.qtwidgets | python3-pyside6, flydigi-vader4d" \
-  "Vader Companion for Flydigi Vader 4 Pro"
+stage_and_pack flydigi-spacestation companion \
+  "flydigi-vader4d, libfontconfig1, libxkbcommon0, libxcb1" \
+  "Flydigi Space Station for Linux (Vader 4 Pro)"
 
 ls -la "$DIST"/*.deb

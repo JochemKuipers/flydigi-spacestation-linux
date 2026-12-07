@@ -1,60 +1,56 @@
 #!/usr/bin/env python3
-"""Stage FHS trees for flydigi-vader4d and vader-companion packages."""
+"""Stage FHS trees for flydigi-vader4d and flydigi-spacestation (Rust binaries)."""
 
 from __future__ import annotations
 
 import argparse
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
+RELEASE = ROOT / "target" / "release"
 
 
-def _py_site(prefix: Path, *, layout: str) -> Path:
-    """layout: site-packages (Arch/Fedora) or dist-packages (Debian/Ubuntu)."""
-    if layout == "dist-packages":
-        return prefix / "usr" / "lib" / "python3" / "dist-packages"
-    ver = f"{sys.version_info.major}.{sys.version_info.minor}"
-    return prefix / "usr" / "lib" / f"python{ver}" / "site-packages"
-
-
-def _write_script(path: Path, module: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        "#!/usr/bin/env python3\n"
-        f"from {module} import main\n"
-        "raise SystemExit(main())\n",
-        encoding="utf-8",
+def _cargo_build(*, force: bool) -> None:
+    daemon = RELEASE / "flydigi-vader4d"
+    ui = RELEASE / "flydigi-spacestation"
+    if not force and daemon.is_file() and ui.is_file():
+        print(f"using existing release binaries in {RELEASE}")
+        return
+    print("cargo build --release -p flydigi-daemon -p flydigi-ui --locked")
+    subprocess.check_call(
+        [
+            "cargo",
+            "build",
+            "--release",
+            "-p",
+            "flydigi-daemon",
+            "-p",
+            "flydigi-ui",
+            "--locked",
+        ],
+        cwd=ROOT,
     )
-    path.chmod(0o755)
 
 
-def _copy_pkg(src: Path, dst: Path) -> None:
-    if dst.exists():
-        shutil.rmtree(dst)
-    shutil.copytree(
-        src,
-        dst,
-        ignore=shutil.ignore_patterns(
-            "__pycache__", "*.pyc", "*.pyo", ".git", "*.service"
-        ),
-    )
-    # Do not compile here — bytecode embeds build paths and trips namcap/makepkg.
+def _install_bin(src: Path, dest: Path) -> None:
+    if not src.is_file():
+        raise SystemExit(f"missing binary: {src} (run cargo build --release first)")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src, dest)
+    dest.chmod(0o755)
 
 
-def stage_driver(dest: Path, *, layout: str = "site-packages") -> None:
+def stage_driver(dest: Path, *, force_build: bool = False) -> None:
+    _cargo_build(force=force_build)
     if dest.exists():
         shutil.rmtree(dest)
-    site = _py_site(dest, layout=layout)
-    site.mkdir(parents=True)
-    _copy_pkg(ROOT / "flydigi", site / "flydigi")
-    _copy_pkg(ROOT / "driver", site / "driver")
 
-    _write_script(dest / "usr/bin/flydigi-vader4d", "driver.flydigi_vader4d")
-    _write_script(dest / "usr/bin/flydigi-ctl", "flydigi.ctl")
+    _install_bin(RELEASE / "flydigi-vader4d", dest / "usr/bin/flydigi-vader4d")
 
     unit = dest / "usr/lib/systemd/user/flydigi-vader4d.service"
     unit.parent.mkdir(parents=True)
@@ -74,39 +70,43 @@ def stage_driver(dest: Path, *, layout: str = "site-packages") -> None:
     print(f"staged driver → {dest}")
 
 
-def stage_companion(
-    dest: Path, *, bundle_flydigi: bool = False, layout: str = "site-packages"
-) -> None:
+def stage_companion(dest: Path, *, force_build: bool = False) -> None:
+    _cargo_build(force=force_build)
     if dest.exists():
         shutil.rmtree(dest)
-    site = _py_site(dest, layout=layout)
-    site.mkdir(parents=True)
-    if bundle_flydigi:
-        _copy_pkg(ROOT / "flydigi", site / "flydigi")
-    _copy_pkg(ROOT / "app", site / "app")
-    _write_script(dest / "usr/bin/vader-companion", "app.vader_companion")
+
+    _install_bin(
+        RELEASE / "flydigi-spacestation", dest / "usr/bin/flydigi-spacestation"
+    )
+    # Transitional name used by older packages / muscle memory.
+    compat = dest / "usr/bin/vader-companion"
+    compat.parent.mkdir(parents=True, exist_ok=True)
+    if compat.exists() or compat.is_symlink():
+        compat.unlink()
+    compat.symlink_to("flydigi-spacestation")
 
     apps = dest / "usr/share/applications"
     apps.mkdir(parents=True)
     shutil.copy2(
-        ROOT / "packaging/desktop/vader-companion.desktop",
-        apps / "vader-companion.desktop",
+        ROOT / "packaging/desktop/flydigi-spacestation.desktop",
+        apps / "flydigi-spacestation.desktop",
     )
 
-    icon = dest / "usr/share/icons/hicolor/scalable/apps/vader-companion.svg"
+    icon_src = ROOT / "crates/flydigi-ui/assets/vader4pro_app_icon.svg"
+    icon = dest / "usr/share/icons/hicolor/scalable/apps/flydigi-spacestation.svg"
     icon.parent.mkdir(parents=True)
-    shutil.copy2(ROOT / "app/ui/assets/vader4pro_app_icon.svg", icon)
+    shutil.copy2(icon_src, icon)
 
     fw_src = ROOT / "archive/firmware/f4/6.9.3.3/F4_Telink87_Gamepad_6933_1025.bin"
-    fw_dst = dest / "usr/share/vader-companion/firmware"
+    fw_dst = dest / "usr/share/flydigi-spacestation/firmware"
     fw_dst.mkdir(parents=True)
     if fw_src.is_file():
         shutil.copy2(fw_src, fw_dst / fw_src.name)
 
-    doc = dest / "usr/share/doc/vader-companion"
+    doc = dest / "usr/share/doc/flydigi-spacestation"
     doc.mkdir(parents=True)
     shutil.copy2(ROOT / "README.md", doc / "README.md")
-    print(f"staged companion → {dest} (bundle_flydigi={bundle_flydigi})")
+    print(f"staged companion → {dest}")
 
 
 def main() -> int:
@@ -114,28 +114,27 @@ def main() -> int:
     p.add_argument("what", choices=("driver", "companion", "all"))
     p.add_argument("--out", type=Path, default=None)
     p.add_argument(
-        "--bundle-flydigi",
+        "--force-build",
         action="store_true",
-        help="Ship flydigi inside companion (AppImage). Distro pkgs depend on the driver instead.",
+        help="Always cargo build --release before staging.",
     )
-    p.add_argument(
-        "--layout",
-        choices=("site-packages", "dist-packages"),
-        default="site-packages",
-        help="Python lib layout (dist-packages for Debian/Ubuntu).",
-    )
+    # Kept so older callers do not explode; ignored (Rust packages are arch-native).
+    p.add_argument("--layout", choices=("site-packages", "dist-packages"), default=None)
+    p.add_argument("--bundle-flydigi", action="store_true", help=argparse.SUPPRESS)
     args = p.parse_args()
+    if args.layout is not None:
+        print("note: --layout is ignored (Rust packaging has no Python site tree)", file=sys.stderr)
+    # Build once up front when staging both packages.
+    if args.what == "all":
+        _cargo_build(force=args.force_build)
+        force = False
+    else:
+        force = args.force_build
     if args.what in ("driver", "all"):
-        stage_driver(args.out or BUILD / "stage-driver", layout=args.layout)
+        stage_driver(args.out or BUILD / "stage-driver", force_build=force)
     if args.what in ("companion", "all"):
-        out = args.out
-        if args.what == "all":
-            out = BUILD / "stage-companion"
-        stage_companion(
-            out or BUILD / "stage-companion",
-            bundle_flydigi=args.bundle_flydigi,
-            layout=args.layout,
-        )
+        out = BUILD / "stage-companion" if args.what == "all" else args.out
+        stage_companion(out or BUILD / "stage-companion", force_build=force)
     return 0
 
 

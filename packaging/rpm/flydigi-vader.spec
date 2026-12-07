@@ -1,62 +1,68 @@
 Name:           flydigi-vader
-Version:        0.1.4
+Version:        0.2.0
 Release:        1%{?dist}
-Summary:        Flydigi Vader 4 Pro Linux driver and companion
+Summary:        Flydigi Vader 4 Pro Linux driver and Space Station UI
 License:        MIT
-URL:            https://origin.cursor.com/jochem-kuipers/flydigi-spacestation-linux
+URL:            https://github.com/JochemKuipers/flydigi-spacestation-linux
 Source0:        %{name}-%{version}.tar.gz
-BuildArch:      noarch
+BuildRequires:  cargo
+BuildRequires:  rust
 BuildRequires:  python3
+BuildRequires:  pkgconfig
+BuildRequires:  fontconfig-devel
+BuildRequires:  libxkbcommon-devel
+BuildRequires:  libxcb-devel
+BuildRequires:  mesa-libGL-devel
+BuildRequires:  qt5-qtbase-devel
+BuildRequires:  qt5-qtdeclarative-devel
 
 %description
-Metapackage split into flydigi-vader4d and vader-companion.
+Metapackage split into flydigi-vader4d and flydigi-spacestation.
 
 %package -n flydigi-vader4d
 Summary:        Userspace DInput driver for Flydigi Vader 4 Pro
-Requires:       python3, python3-evdev, systemd
+Requires:       systemd, udev
 
 %description -n flydigi-vader4d
 Provides a uinput gamepad and Unix control socket for the Flydigi Vader 4 Pro.
 
-%package -n vader-companion
-Summary:        Vader Companion for Flydigi Vader 4 Pro
-Requires:       python3, python3-evdev, python3-pyside6, flydigi-vader4d
+%package -n flydigi-spacestation
+Summary:        Flydigi Space Station for Linux (Vader 4 Pro)
+Requires:       flydigi-vader4d, fontconfig, libxkbcommon, libxcb, mesa-libGL
+Obsoletes:      vader-companion < 0.2.0
+Provides:       vader-companion = %{version}-%{release}
 
-%description -n vader-companion
-Desktop app to configure lighting, feel, buttons, and firmware.
+%description -n flydigi-spacestation
+Slint desktop app to configure lighting, feel, buttons, and firmware.
 
 %prep
 %autosetup -n flydigi-spacestation-linux-%{version}
 
 %build
-python3 packaging/stage.py driver --out %{_builddir}/stage-driver
+python3 packaging/stage.py driver --force-build --out %{_builddir}/stage-driver
 python3 packaging/stage.py companion --out %{_builddir}/stage-companion
 
 %install
 rm -rf %{buildroot}
 mkdir -p %{buildroot}
 cp -a %{_builddir}/stage-driver/. %{buildroot}/
-# Merge companion on top (binaries/docs are distinct).
 cp -a %{_builddir}/stage-companion/. %{buildroot}/
 
 %files -n flydigi-vader4d
 %doc README.md
 /usr/bin/flydigi-vader4d
-/usr/bin/flydigi-ctl
-/usr/lib/python3.*/site-packages/flydigi
-/usr/lib/python3.*/site-packages/driver
 /usr/lib/systemd/user/flydigi-vader4d.service
 /usr/lib/udev/rules.d/69-flydigi-vader4-hide-raw.rules
 /usr/lib/udev/rules.d/99-flydigi-vader4.rules
 /usr/share/doc/flydigi-vader4d/
 
-%files -n vader-companion
+%files -n flydigi-spacestation
+/usr/bin/flydigi-spacestation
 /usr/bin/vader-companion
-/usr/lib/python3.*/site-packages/app
-/usr/share/applications/vader-companion.desktop
-/usr/share/icons/hicolor/scalable/apps/vader-companion.svg
-/usr/share/vader-companion/
-/usr/share/doc/vader-companion/
+/usr/share/applications/flydigi-spacestation.desktop
+/usr/share/icons/hicolor/scalable/apps/flydigi-spacestation.svg
+/usr/share/flydigi-spacestation/
+/usr/share/doc/flydigi-spacestation/
 
 %post -n flydigi-vader4d
 udevadm control --reload-rules >/dev/null 2>&1 || :
@@ -64,6 +70,9 @@ udevadm trigger >/dev/null 2>&1 || :
 echo "Enable the driver with: systemctl --user enable --now flydigi-vader4d.service"
 
 %changelog
+* Mon Dec 07 2026 jochem-kuipers <jochem@localhost> - 0.2.0-1
+- Rust rewrite: flydigi-vader4d + flydigi-spacestation; drop Python packaging.
+
 * Mon Dec 07 2026 jochem-kuipers <jochem@localhost> - 0.1.4-1
 - Keep control socket alive while waiting for a pad; detect XInput Flydigi
   and hint to switch to DInput (FN+A / blue LED).

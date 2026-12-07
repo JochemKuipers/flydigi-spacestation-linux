@@ -13,7 +13,7 @@ Native Linux support for the Flydigi Vader 4 Pro **without** Xbox/XInput spoofin
 | Firmware updater | Working — USB IF3 HID OTA ([docs/firmware.md](docs/firmware.md)); wired only |
 | Bluetooth DInput (blue) | Input working — calibrated map ([docs/bluetooth.md](docs/bluetooth.md)) |
 | Bluetooth XInput (white) | Xbox `045e:02e0` spoof — out of scope |
-| Legacy Python tree | Still in-repo; distro packaging not yet switched to Rust |
+| Legacy Python tree | Still in-repo for reference; packaging ships Rust |
 
 **Feature matrix:** [docs/re/feature-matrix.md](docs/re/feature-matrix.md). Full LED / rumble / onboard config = **dongle or USB**. BT DInput is input-only (same limit as official Space Station).
 
@@ -27,7 +27,12 @@ Native Linux support for the Flydigi Vader 4 Pro **without** Xbox/XInput spoofin
 
 ## Packages
 
-GitHub Releases attach prebuilt `x86_64-linux` binaries for the daemon and UI. AUR / `.deb` / `.rpm` recipes under [packaging/](packaging/) still stage the legacy Python tree until that path is updated.
+| Package | Role |
+|---------|------|
+| `flydigi-vader4d` | Rust daemon, udev, user systemd unit |
+| `flydigi-spacestation` | Slint UI (+ `vader-companion` symlink) |
+
+See [packaging/README.md](packaging/README.md). GitHub Releases attach binaries, FHS stage tarballs, and `.deb`s.
 
 ## Quick start (from source)
 

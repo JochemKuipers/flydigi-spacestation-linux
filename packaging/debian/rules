@@ -1,19 +1,24 @@
 #!/usr/bin/make -f
 
 export DH_VERBOSE = 1
+export CARGO_HOME ?= $(CURDIR)/debian/cargo-home
 
 %:
 	dh $@
 
 override_dh_auto_build:
-	python3 packaging/stage.py driver --layout dist-packages --out $(CURDIR)/debian/stage-driver
-	python3 packaging/stage.py companion --layout dist-packages --out $(CURDIR)/debian/stage-companion
+	python3 packaging/stage.py driver --force-build --out $(CURDIR)/debian/stage-driver
+	python3 packaging/stage.py companion --out $(CURDIR)/debian/stage-companion
 
 override_dh_auto_install:
-	mkdir -p debian/flydigi-vader4d debian/vader-companion
+	mkdir -p debian/flydigi-vader4d debian/flydigi-spacestation
 	cp -a debian/stage-driver/. debian/flydigi-vader4d/
-	cp -a debian/stage-companion/. debian/vader-companion/
+	cp -a debian/stage-companion/. debian/flydigi-spacestation/
 
 override_dh_auto_clean:
-	rm -rf debian/stage-driver debian/stage-companion
+	rm -rf debian/stage-driver debian/stage-companion debian/cargo-home
 	dh_auto_clean
+
+override_dh_dwz:
+	# Rust release binaries often trip dwz; skip.
+	:
