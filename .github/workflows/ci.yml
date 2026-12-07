@@ -16,25 +16,18 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
-      - name: Install build deps
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config libfontconfig1-dev \
-            libxkbcommon-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev \
-            libxcb-xfixes0-dev libgl1-mesa-dev \
-            qtbase5-dev qtbase5-private-dev qtdeclarative5-dev
+      # Core + daemon only — Slint UI needs GUI libs (see package job).
       - name: Test
-        run: cargo test --workspace --locked
+        run: cargo test -p flydigi-core -p flydigi-daemon --locked
       - name: Clippy
-        run: cargo clippy -p flydigi-core -p flydigi-daemon --locked -- -D warnings
+        run: cargo clippy -p flydigi-core -p flydigi-daemon --locked --all-targets -- -D warnings
 
-  stage-smoke:
+  package:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Install build deps
+      - name: Install Slint/Qt build deps
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -43,7 +36,7 @@ jobs:
             libxcb-xfixes0-dev libgl1-mesa-dev \
             qtbase5-dev qtbase5-private-dev qtdeclarative5-dev \
             binutils xz-utils
-      - name: Stage + simple debs
+      - name: Stage FHS + simple debs
         run: |
           ./packaging/stage.sh all --force-build
           ./packaging/build-deb-simple.sh --skip-build
