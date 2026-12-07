@@ -5,10 +5,18 @@ vendor/
 captures/*.bin
 captures/*.pcap
 captures/*.pcapng
+captures/vm/*.pcap
+captures/vm/*.ppm
 *.zip
 captures/*.reasnap
 *.exe
 Flydigi Space Station_setup_*.exe
+
+# Rust
+/target/
+**/*.rs.bk
+.venv-re/
+.venv-qemu-mcp/
 
 # Archived firmware dumps (full images; intentionally tracked)
 !archive/
@@ -46,3 +54,6 @@ packaging/**/*.AppImage
 # Windows VM agent key (local)
 tools/win10_agent_ed25519
 tools/win10_agent_ed25519.pub
+
+!captures/vm/*.txt
+!captures/vm/*.SUMMARY.md

@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Run commands in the win10 libvirt guest via QEMU guest agent (no SSH needed).
+"""Run commands in the ss-oracle libvirt guest via QEMU guest agent (no SSH needed).
 
 Examples:
   python3 tools/win_guest.py whoami
   python3 tools/win_guest.py --ps "Get-Service sshd"
   python3 tools/win_guest.py --cmd "dir C:\\"
+
+Override the domain with WIN_GUEST=name or --domain.
 """
 
 from __future__ import annotations
@@ -12,13 +14,14 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import os
 import subprocess
 import sys
 import time
 
 
 URI = "qemu:///system"
-DOMAIN = "win10"
+DOMAIN = os.environ.get("WIN_GUEST", "ss-oracle")
 
 
 def guest_exec(
@@ -75,12 +78,15 @@ def _decode(data: bytes) -> str:
 
 
 def main() -> int:
+    global DOMAIN
     ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--domain", default=DOMAIN, help="libvirt domain (default: ss-oracle)")
     ap.add_argument("--timeout", type=float, default=120.0)
     ap.add_argument("--ps", help="PowerShell -Command string")
     ap.add_argument("--cmd", help="cmd.exe /c string")
     ap.add_argument("words", nargs="*", help="shortcut: cmd /c <words…>")
     args = ap.parse_args()
+    DOMAIN = args.domain
 
     if args.ps:
         path = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"

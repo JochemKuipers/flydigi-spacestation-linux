@@ -1,0 +1,44 @@
+---
+description: Do not claim done without verifiable Space Station feature parity proof
+alwaysApply: true
+---
+
+# Space Station parity gate
+
+This project’s bar is **Windows Flydigi Space Station behavior on Vader 4 Pro**, not “IPC returned ok” or “code looks right.”
+
+## Never say finished unless proven
+
+Do **not** claim a feature is done, fixed, shipped, or “should work now” unless you have **verifiable proof** on this machine against the live pad (and SS reference when needed).
+
+Excluded from parity (do not block on these): account, cloud, share/download, update CDN, and other network-only SS features. Track them as `excluded` in `docs/re/feature-matrix.md`.
+
+## What counts as proof
+
+For each feature you touch, keep at least one of:
+
+1. **Live device evidence** — command path exercised on the connected Vader; user-visible or instrumented effect matches SS (e.g. motors buzz, LED changes, config survives re-read).
+2. **Wire match** — HID/OUT framing matches SS3/SS4 reference (`DongleCommand`, service logs, or captured USB), including **packet length** and refresh/stop cadence.
+3. **UI parity check** — when changing chrome, compare to SS (VM `qemu-gui` screenshots or `docs/re/ss-tabs/`) so layout/control semantics match.
+
+`{"ok": true}` alone is **not** proof. Strace/write success alone is **not** proof of user-visible effect.
+
+## Clamp to Space Station
+
+When porting a path SS already implements:
+
+- Prefer SS’s exact command bytes, lengths, and sequencing over “Linux folklore” or older Python comments.
+- If SS and our code disagree, **SS wins** until a live capture proves otherwise; then update `docs/protocol.md` / `docs/re/feature-matrix.md`.
+
+## Scoreboard
+
+Treat `docs/re/feature-matrix.md` as the parity ledger. Before calling work complete:
+
+- Update the matrix row status honestly (`fix` / `partial` / Rust **done** only with proof).
+- List remaining open gaps for the feature; do not bury them as “fine for now.”
+
+## Language
+
+Forbidden without proof: “fixed”, “done”, “complete”, “feature parity”, “should feel it now.”
+
+Allowed: “implemented; awaiting live verification”, “wire matches SS; needs device confirm”, “blocked on X evidence.”

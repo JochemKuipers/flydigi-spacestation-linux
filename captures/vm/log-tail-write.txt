@@ -1,0 +1,60 @@
+2026-12-07 12:58:33.126 +00:00 [INF] FlydigiWorker add GetConfig to result queue successfully, size: 1
+2026-12-07 12:58:45.116 +00:00 [INF] FlydigiWorker Receive command from client: { "cmdId": "IpcCommandEnum_GetConfig", "category": "Category_Controller", "getConfigParam": { "uid": "17213738930dad4330ffffffff", "configType": [ "ConfigType_Joystick" ] } }
+2026-12-07 12:58:45.116 +00:00 [INF] FlydigiWorker add GetConfig to queue successfully, size: 0
+2026-12-07 12:58:45.116 +00:00 [INF] FlydigiWorker take GetConfig from command queue(remain 0)
+2026-12-07 12:58:45.117 +00:00 [INF] FlydigiWorker add GetConfig to result queue successfully, size: 1
+2026-12-07 12:58:49.795 +00:00 [INF] FlydigiWorker Receive command from client: { "cmdId": "IpcCommandEnum_GetConfig", "category": "Category_Controller", "getConfigParam": { "uid": "17213738930dad4330ffffffff", "configType": [ "ConfigType_Trigger" ] } }
+2026-12-07 12:58:49.796 +00:00 [INF] FlydigiWorker add GetConfig to queue successfully, size: 0
+2026-12-07 12:58:49.796 +00:00 [INF] FlydigiWorker take GetConfig from command queue(remain 0)
+2026-12-07 12:58:49.797 +00:00 [INF] FlydigiWorker add GetConfig to result queue successfully, size: 1
+2026-12-07 12:59:47.963 +00:00 [INF] FlydigiWorker Receive command from client: { "cmdId": "IpcCommandEnum_EnableRawData", "category": "Category_Controller", "enableRawDataParam": { "uid": "17213738930dad4330ffffffff" } }
+2026-12-07 12:59:47.963 +00:00 [INF] FlydigiWorker add EnableRawData to queue successfully, size: 0
+2026-12-07 12:59:47.963 +00:00 [INF] FlydigiWorker take EnableRawData from command queue(remain 0)
+2026-12-07 12:59:47.964 +00:00 [INF] FlydigiWorker add EnableRawData to result queue successfully, size: 1
+2026-12-07 12:59:54.760 +00:00 [INF] FlydigiWorker Receive command from client: { "cmdId": "IpcCommandEnum_EnableRawData", "category": "Category_Controller", "enableRawDataParam": { "uid": "17213738930dad4330ffffffff" } }
+2026-12-07 12:59:54.760 +00:00 [INF] FlydigiWorker take EnableRawData from command queue(remain 0)
+2026-12-07 12:59:54.760 +00:00 [INF] FlydigiWorker add EnableRawData to queue successfully, size: 0
+2026-12-07 12:59:54.760 +00:00 [INF] FlydigiWorker add EnableRawData to result queue successfully, size: 0
+2026-12-07 12:59:54.771 +00:00 [INF] FlydigiWorker Receive command from client: { "cmdId": "IpcCommandEnum_GetConfig", "category": "Category_Controller", "getConfigParam": { "uid": "17213738930dad4330ffffffff", "configType": [ "ConfigType_Joystick" ] } }
+2026-12-07 12:59:54.771 +00:00 [INF] FlydigiWorker take GetConfig from command queue(remain 0)
+2026-12-07 12:59:54.771 +00:00 [INF] FlydigiWorker add GetConfig to result queue successfully, size: 1
+2026-12-07 12:59:54.771 +00:00 [INF] FlydigiWorker add GetConfig to queue successfully, size: 0
+2026-12-07 13:00:01.469 +00:00 [INF] FlydigiWorker Receive command from client: { "cmdId": "IpcCommandEnum_GetConfig", "category": "Category_Controller", "getConfigParam": { "uid": "17213738930dad4330ffffffff", "configType": [ "ConfigType_Motion" ] } }
+2026-12-07 13:00:01.470 +00:00 [INF] FlydigiWorker add GetConfig to queue successfully, size: 0
+2026-12-07 13:00:01.470 +00:00 [INF] FlydigiWorker take GetConfig from command queue(remain 0)
+2026-12-07 13:00:01.470 +00:00 [INF] FlydigiWorker add GetConfig to result queue successfully, size: 1
+2026-12-07 13:00:08.192 +00:00 [INF] FlydigiWorker Receive command from client: { "cmdId": "IpcCommandEnum_GetConfig", "category": "Category_Controller", "getConfigParam": { "uid": "17213738930dad4330ffffffff", "configType": [ "ConfigType_Trigger" ] } }
+2026-12-07 13:00:08.192 +00:00 [INF] FlydigiWorker add GetConfig to queue successfully, size: 0
+2026-12-07 13:00:08.192 +00:00 [INF] FlydigiWorker take GetConfig from command queue(remain 0)
+2026-12-07 13:00:08.192 +00:00 [INF] FlydigiWorker add GetConfig to result queue successfully, size: 1
+2026-12-07 13:00:15.972 +00:00 [INF] FlydigiWorker Receive command from client: { "cmdId": "IpcCommandEnum_GetConfig", "category": "Category_Controller", "getConfigParam": { "uid": "17213738930dad4330ffffffff", "configType": [ "ConfigType_Led", "ConfigType_Vibration" ] } }
+2026-12-07 13:00:15.972 +00:00 [INF] FlydigiWorker take GetConfig from command queue(remain 0)
+2026-12-07 13:00:15.972 +00:00 [INF] FlydigiWorker add GetConfig to result queue successfully, size: 1
+2026-12-07 13:00:15.973 +00:00 [INF] FlydigiWorker add GetConfig to queue successfully, size: 0
+2026-12-07 13:00:54.400 +00:00 [INF] FlydigiWorker Receive command from client: { "cmdId": "IpcCommandEnum_GetConfig", "category": "Category_Controller", "getConfigParam": { "uid": "17213738930dad4330ffffffff", "configType": [ "ConfigType_Joystick" ] } }
+2026-12-07 13:00:54.400 +00:00 [INF] FlydigiWorker add GetConfig to queue successfully, size: 0
+2026-12-07 13:00:54.400 +00:00 [INF] FlydigiWorker take GetConfig from command queue(remain 0)
+2026-12-07 13:00:54.400 +00:00 [INF] FlydigiWorker add GetConfig to result queue successfully, size: 1
+2026-12-07 13:01:51.152 +00:00 [INF] FlydigiWorker Receive command from client: { "cmdId": "IpcCommandEnum_GetConfig", "category": "Category_Controller", "getConfigParam": { "uid": "17213738930dad4330ffffffff", "configType": [ "ConfigType_Led", "ConfigType_Vibration" ] } }
+2026-12-07 13:01:51.152 +00:00 [INF] FlydigiWorker add GetConfig to queue successfully, size: 0
+2026-12-07 13:01:51.152 +00:00 [INF] FlydigiWorker take GetConfig from command queue(remain 0)
+2026-12-07 13:01:51.152 +00:00 [INF] FlydigiWorker add GetConfig to result queue successfully, size: 1
+2026-12-07 13:01:56.695 +00:00 [INF] FlydigiWorker Receive command from client: { "cmdId": "IpcCommandEnum_UpdateConfig", "category": "Category_Controller", "updateConfigParam": { "uid": "17213738930dad4330ffffffff", "vibrationConfig": { "max": 255, "scale": 100 } } }
+2026-12-07 13:01:56.695 +00:00 [INF] FlydigiWorker add UpdateConfig to queue successfully, size: 0
+2026-12-07 13:01:56.695 +00:00 [INF] FlydigiWorker take UpdateConfig from command queue(remain 0)
+2026-12-07 13:01:56.699 +00:00 [INF] KeyboardMouseInjectRunner PrepareKeyboardMapping :False
+2026-12-07 13:01:56.705 +00:00 [INF] ControllerCommunicationThread:add command to queue success:True
+2026-12-07 13:01:56.705 +00:00 [INF] XInputProtocol take WriteMappingConfigCommandStartXInput from queue
+2026-12-07 13:01:56.708 +00:00 [INF] WriteMappingConfigCommandStartXInput cmdId: 0x23 ack:00-14-00-00-00-00-00-00-00-00-00-00-00-00-A5-23-00-00-00-00-00-80-80-80-80-00-00-00-00-00-00-00
+2026-12-07 13:01:56.708 +00:00 [INF] XInputProtocol take WriteMappingConfigPackCommandXInput from queue
+2026-12-07 13:01:56.711 +00:00 [INF] WriteMappingConfigPackCommandXInput cmdId: 0x24 ack:00-14-00-00-00-00-00-00-00-00-00-00-00-00-A5-24-01-00-3F-3F-7F-7F-00-FF-00-FF-64-00-00-00-00-00
+2026-12-07 13:01:56.711 +00:00 [INF] XInputProtocol take WriteMappingConfigPackCommandXInput from queue
+2026-12-07 13:01:56.712 +00:00 [INF] WriteMappingConfigPackCommandXInput cmdId: 0x24 ack:00-14-00-00-00-00-00-00-00-00-00-00-00-00-A5-24-01-00-3F-3F-7F-7F-00-FF-00-FF-64-00-00-00-00-00
+2026-12-07 13:01:56.714 +00:00 [INF] FlydigiWorker add UpdateConfig to result queue successfully, size: 1
+2026-12-07 13:02:01.731 +00:00 [INF] FlydigiWorker Receive command from client: { "cmdId": "IpcCommandEnum_SaveConfig", "category": "Category_Controller", "saveConfigParam": { "deviceCode": "f4", "uid": "17213738930dad4330ffffffff" } }
+2026-12-07 13:02:01.731 +00:00 [INF] FlydigiWorker add SaveConfig to queue successfully, size: 0
+2026-12-07 13:02:01.731 +00:00 [INF] FlydigiWorker take SaveConfig from command queue(remain 0)
+2026-12-07 13:02:01.734 +00:00 [INF] ControllerCommunicationThread:add command to queue success:True
+2026-12-07 13:02:01.734 +00:00 [INF] XInputProtocol take SaveCurrentMappingConfigCommandXInput from queue
+2026-12-07 13:02:01.738 +00:00 [INF] SaveCurrentMappingConfigCommandXInput cmdId: 0x50 ack:00-14-00-00-00-00-00-00-00-00-00-00-00-00-A5-50-03-01-00-00-00-00-00-00-00-00-00-00-00-00-00-00
+2026-12-07 13:02:01.740 +00:00 [INF] FlydigiWorker add SaveConfig to result queue successfully, size: 1

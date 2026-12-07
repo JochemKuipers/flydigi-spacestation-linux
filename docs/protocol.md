@@ -1,6 +1,12 @@
-# Flydigi Vader 4 Pro protocol notes (Space Station 4.2.2.3)
+# Flydigi Vader 4 Pro protocol notes (Space Station 4.2.3.1)
 
-Legend: **O** = observed on hardware · **S** = from shipped Space Station 4.2.2.3 · **C** = cross-check (SDL / flydigictl) · **I** = inference
+Legend: **O** = observed on hardware · **S** = Space Station 4.2.3.1 / 3.4.9.5
+decompile · **C** = cross-check (SDL / flydigictl) · **L** = SS4 service log
+(`captures/vm/service_log_20261207.txt`) · **I** = inference
+
+Deep dives: [re/flash-commit.md](re/flash-commit.md) ·
+[re/xinput-framing.md](re/xinput-framing.md) ·
+[re/feature-matrix.md](re/feature-matrix.md).
 
 ## Identities
 
@@ -36,14 +42,18 @@ Responses are non-`04 FE` packets; many put the echoed command ID in byte `[15]`
 
 | Cmd | Name | Notes |
 |-----|------|-------|
-| `0x0F` (15) | Haptic / rumble | OUT report 5, **32 B** (HID count 31): `[5, 0x0F, lo, hi, 0…]`. SDL only fills the first 4 B; send the full report (short writes can grind). Refresh ~10–25 ms while active. (Do **not** confuse with 12 B config cmds — those must stay short on fw 6.9.x.) |
+| `0x0F` (15) | Haptic / rumble | OUT report 5, **32 B** (full HID count): `[5, 0x0F, lo, hi, 0…]`. Default test `112/112`; strong `255/255`. Refresh ~10–25 ms while active. Rumble alone uses full report length; other IF2 cmds stay short (12 B) — do not conflate the two. |
 | 17 | Dongle version | response `[4, 17, FW_L, FW_H]` (**C**) |
 | 229 | Read LED config | parcels; byte `[15]==229`, chunk idx in `[3]`, 10 data bytes `[5:15]`; **49** chunks (**C**/**O**) |
 | 231 | Write LED start | followed by inner parcels cmd **51** (**C**) |
 | 234 | Write gamepad config start | inner parcels cmd **34**; pad ACKs header as idx **255**, then chunk idx. **O**: finishing all 84 data parcels discards the stage on fw 6.9.x — omit the last data parcel, then 80/3 |
 | 235 | Read gamepad config | v1.3: **84** chunks × 10 → 840 bytes (max idx = header byte[2]); older: 52×10 (**O**) |
 | 236 | Get device info | **O**: device_id=`[3]`, mac=`[5:9]`, FW_L/H=`[9]/[10]`, battery=`[11]`, cpu=`[12]`, conn=`[13]`, motion=`[14]`, cmd=`[15]`. Short **12** B OUTs — do not zero-pad to 32 |
-| 80/3 | SaveFlashConfig | `[5, 80, 3, tag0, tag1, sum]` (15 B) — commit staged write (**S**). After incomplete 234 stage; no config read before it (**O**, persists across reopen) |
+| 80/2 | ReadRandomId | `[5, 80, 2, cfgId, sum]` → reply tags at `[5:7]` big-endian (**O** this pad: `0x0C97`; also blob offsets 225–226) |
+| 80/3 | SaveFlashConfig | `[5, 80, 3, tag0, tag1, sum]` (15 B). Tags = random id high/low. SS3 checksum **doubles** byte5 (`sum = 2×(5+80+3+t0+t1) & 0xFF`) (**S**). Same opcode on XInput as `A5 50 03` (**L**) |
+| 80/4 | ReadAllConfigRandom | XInput ack `A5 50 04 0C 97…` (**L**) |
+| 80/5 | Switch / Apply cfg id | DInput switch; XInput `A5 50 05` apply-by-id (**S**/**L**) |
+| 239 | Partial flash start | `getStartFlashCommand` — differential write (**S**); DInput path |
 
 ### Device info example (**O**)
 
@@ -92,7 +102,30 @@ Full write-up: [firmware.md](firmware.md). Linux UI stays locked.
 
 ## Mode switching
 
-DInput vs XInput vs Switch change USB identity (**C**/**I**). This stack targets **PC/DInput** (`04b4:2412`).
+DInput (`04b4:2412`) vs XInput (`045e:028e`, serial `FLYDIGI_VADER4`) change
+USB identity (**O**/**L**). SS4 refuses remapping until
+`IpcCommandEnum_SwitchToXInputMode` (UI modal mislabels this as “firmware
+update mode”).
+
+### XInput command channel (**L**)
+
+Xbox HID report with Flydigi payload at offset 14, prefixed **`A5`**:
+
+| cmdId | Role |
+|-------|------|
+| `0x10` | Heartbeat / info |
+| `0x20` | Current mapping config id |
+| `0x21` / reply `0x22` | Read mapping config parcels |
+| `0x23` / `0x24` | Write mapping start / pack |
+| `0x26` / reply `0x27` | Read RGB/LED parcels |
+| `0x50` / `03` | SaveFlash (tags on OUT) |
+| `0x50` / `04` | All-config random ids |
+| `0x50` / `05` | Apply mapping by cfg id |
+| `0xA0` | UID |
+
+Linux daemon today speaks DInput `05`. Port plan: keep DInput for input;
+implement XInput `A5` codecs for the official save path, and/or prove DInput
+`05 50 03` with correct tags.
 
 ## Bluetooth
 

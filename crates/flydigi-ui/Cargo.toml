@@ -1,0 +1,20 @@
+[package]
+name = "flydigi-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Slint companion for Flydigi Vader Space Station (Linux)"
+
+[[bin]]
+name = "flydigi-spacestation"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+serde_json = "1"
+slint = "1.19"
+
+[build-dependencies]
+slint-build = "1.19"
