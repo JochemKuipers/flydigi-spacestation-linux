@@ -30,7 +30,20 @@ if [[ -n "${AUR_SSH_PRIVATE_KEY:-}" ]]; then
 fi
 
 TARBALL_URL="https://github.com/JochemKuipers/flydigi-spacestation-linux/archive/refs/tags/v${VER}.tar.gz"
-SUM="$(curl -fsSL "$TARBALL_URL" | sha256sum | awk '{print $1}')"
+SUM=""
+for _try in 1 2 3; do
+  SUM="$(curl -fsSL --retry 3 --retry-delay 2 "$TARBALL_URL" | sha256sum | awk '{print $1}')" || SUM=""
+  # reject empty-file hash (failed/truncated download)
+  if [[ -n "$SUM" && "$SUM" != e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 ]]; then
+    break
+  fi
+  SUM=""
+  sleep 2
+done
+[[ -n "$SUM" ]] || {
+  echo "failed to checksum $TARBALL_URL" >&2
+  exit 1
+}
 echo "sha256=$SUM  $TARBALL_URL"
 
 # Render PKGBUILD + .SRCINFO for $VER / $SUM into $dest.

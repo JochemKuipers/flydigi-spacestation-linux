@@ -99,6 +99,10 @@ jobs:
     needs: [build, package]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build.outputs.tag }}
+
       - uses: actions/download-artifact@v4
         with:
           name: release-dist
@@ -107,6 +111,7 @@ jobs:
       - name: Create / update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.build.outputs.tag }}
           VER: ${{ needs.build.outputs.version }}
         run: |
