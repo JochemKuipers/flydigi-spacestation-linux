@@ -9,7 +9,7 @@ license=('MIT')
 depends=('python' 'python-evdev' 'pyside6' 'flydigi-vader4d')
 makedepends=('python' 'git')
 source=("$pkgname-$pkgver.tar.gz::https://github.com/JochemKuipers/flydigi-spacestation-linux/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('da9ca0a37530164413c83fc190ba532338c35b7fb5b090a168e6c32eef4b68af')
 
 prepare() {
   ln -sfn "flydigi-spacestation-linux-$pkgver" "$srcdir/$pkgname-$pkgver"
