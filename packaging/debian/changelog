@@ -1,3 +1,9 @@
+flydigi-vader (0.2.2-1) unstable; urgency=medium
+
+  * Retry GetDeviceInfo over dongle so fw/battery show in the UI.
+
+ -- jochem-kuipers <jochem@localhost>  Mon, 07 Dec 2026 20:16:00 +0100
+
 flydigi-vader (0.2.1-1) unstable; urgency=medium
 
   * Fix AUR/makepkg: disable LTO for ring; build driver without UI.

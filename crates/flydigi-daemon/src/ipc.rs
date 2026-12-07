@@ -101,6 +101,20 @@ fn handle_client(
         let resp = match cmd {
             "ping" => json!({"ok": true, "pong": true}),
             "info" => {
+                // Dongle RF often misses the one-shot connect probe; block briefly
+                // so UI Refresh / startup sees fw + battery before config reads.
+                let need_probe = {
+                    let (lock, _) = &*state;
+                    let st = lock.lock().expect("state");
+                    st.connected && st.firmware.is_none()
+                };
+                if need_probe {
+                    let _ = submit_timeout(
+                        &state,
+                        HidRequest::DeviceInfoGet,
+                        Duration::from_secs(2),
+                    );
+                }
                 let (lock, _) = &*state;
                 let st = lock.lock().expect("state");
                 json!({"ok": true, "info": st.info_json()})

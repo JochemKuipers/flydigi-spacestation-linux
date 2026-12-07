@@ -1,5 +1,5 @@
 Name:           flydigi-vader
-Version:        0.2.1
+Version:        0.2.2
 Release:        1%{?dist}
 Summary:        Flydigi Vader 4 Pro Linux driver and Space Station UI
 License:        MIT
@@ -69,6 +69,9 @@ udevadm trigger >/dev/null 2>&1 || :
 echo "Enable the driver with: systemctl --user enable --now flydigi-vader4d.service"
 
 %changelog
+* Mon Dec 07 2026 jochem-kuipers <jochem@localhost> - 0.2.2-1
+- Retry GetDeviceInfo over dongle so fw/battery populate.
+
 * Mon Dec 07 2026 jochem-kuipers <jochem@localhost> - 0.2.1-1
 - Fix makepkg LTO/ring; driver-only stage; Qt6 for Slint native widgets.
 

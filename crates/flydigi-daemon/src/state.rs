@@ -4,11 +4,14 @@ use std::sync::{Arc, Condvar, Mutex};
 
 use serde_json::{json, Value};
 
+use flydigi_core::dinput::DeviceInfo;
 use flydigi_core::firmware::CatalogEntry;
 use flydigi_core::report::V1Report;
 
 #[derive(Debug, Clone)]
 pub enum HidRequest {
+    /// Probe GetDeviceInfo (cmd 236) until reply or timeout.
+    DeviceInfoGet,
     ConfigGet,
     /// Patch config fields (sticks/triggers/motor/motion/keys) then SaveFlash.
     ConfigPatch {
@@ -116,6 +119,23 @@ pub fn new_shared() -> SharedState {
 }
 
 impl DaemonState {
+    /// Apply a parsed GetDeviceInfo reply (cmd 236). Returns whether firmware changed.
+    pub fn apply_device_info(&mut self, info: &DeviceInfo) -> bool {
+        self.device_id = Some(info.device_id);
+        let fw = info.firmware_version();
+        let fw_changed = self.firmware.as_deref() != Some(fw.as_str());
+        self.firmware = Some(fw);
+        self.battery = Some(info.battery_level());
+        // Pad reports connection_type: 0 dongle, 1 wired USB, 2 BT (SS / live).
+        self.transport = match info.connection_type {
+            0 => "dongle".into(),
+            1 => "usb".into(),
+            2 => "bluetooth".into(),
+            _ => self.transport.clone(),
+        };
+        fw_changed
+    }
+
     #[must_use]
     pub fn info_json(&self) -> Value {
         let fw_update = if self.update_available {

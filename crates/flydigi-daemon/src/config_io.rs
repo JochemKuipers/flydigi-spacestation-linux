@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use flydigi_core::config::{self, BLOB_LEN_V13, MOTOR_OFFSET};
-use flydigi_core::dinput;
+use flydigi_core::dinput::{self, DeviceInfo};
 use flydigi_core::flash;
 use flydigi_core::led::{self, LedConfig};
 use flydigi_core::parcels::{
@@ -47,6 +47,24 @@ fn drain_for(
             Err(_) => return,
         }
     }
+}
+
+/// Send GetDeviceInfo (236) and wait for the reply (dongle RF can be slow).
+pub fn wait_device_info(
+    device: &mut HidDevice,
+    pad: &mut PadUInput,
+    timeout: Duration,
+) -> Result<DeviceInfo, String> {
+    let _ = device.write_all(&dinput::cmd12(dinput::CMD_GET_DEVICE_INFO, &[]));
+    let mut got = None;
+    drain_for(device, pad, timeout, |data| {
+        if let Some(info) = dinput::parse_device_info(data) {
+            got = Some(info);
+            return true;
+        }
+        false
+    });
+    got.ok_or_else(|| "device info timeout".into())
 }
 
 /// Read the full onboard config blob (slot `config_id`).

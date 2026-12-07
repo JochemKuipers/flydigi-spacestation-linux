@@ -42,6 +42,29 @@ fn fulfill(
         return;
     };
     let result = match req {
+        HidRequest::DeviceInfoGet => match config_io::wait_device_info(
+            device,
+            pad,
+            Duration::from_millis(1500),
+        ) {
+            Ok(info) => {
+                let (lock, _) = &**state;
+                let mut st = lock.lock().expect("state");
+                let fw_changed = st.apply_device_info(&info);
+                if fw_changed {
+                    fw_update::reevaluate_update(&mut st);
+                }
+                info!(
+                    device_id = info.device_id,
+                    firmware = %info.firmware_version(),
+                    battery = info.battery_level(),
+                    connection = info.connection_type,
+                    "device info"
+                );
+                json!({"ok": true, "info": st.info_json()})
+            }
+            Err(e) => json!({"ok": false, "error": e}),
+        },
         HidRequest::ConfigGet => {
             let slot = {
                 let st = lock.lock().expect("state");
@@ -545,7 +568,8 @@ fn main() {
             st.gyro_mouse = false;
         }
 
-        let _ = device.write_all(&dinput::cmd12(236, &[]));
+        let _ = device.write_all(&dinput::cmd12(dinput::CMD_GET_DEVICE_INFO, &[]));
+        let mut last_info_req = Instant::now();
         std::thread::sleep(Duration::from_millis(50));
 
         let mut buf = [0u8; 64];
@@ -553,6 +577,19 @@ fn main() {
         let mut rumble = (0u8, 0u8);
         loop {
             fulfill(&state, &mut device, &mut pad, &mut mouse);
+
+            // Dongle: first 236 often races with UI config reads; keep asking.
+            {
+                let (lock, _) = &*state;
+                let need = {
+                    let st = lock.lock().expect("state");
+                    st.firmware.is_none()
+                };
+                if need && last_info_req.elapsed() >= Duration::from_millis(400) {
+                    let _ = device.write_all(&dinput::cmd12(dinput::CMD_GET_DEVICE_INFO, &[]));
+                    last_info_req = Instant::now();
+                }
+            }
 
             // IPC rumble owns the motors while active; FF only fills the gaps.
             let mut ipc_active = false;
@@ -619,30 +656,19 @@ fn main() {
                         let (lock, _) = &*state;
                         let mut st = lock.lock().expect("state");
                         st.last_report = Some(rep);
-                    } else if n >= 16 && data.get(15) == Some(&236) {
+                    } else if let Some(info) = dinput::parse_device_info(data) {
                         let (lock, _) = &*state;
                         let mut st = lock.lock().expect("state");
-                        st.device_id = Some(data[3]);
-                        let fw_l = data[9];
-                        let fw_h = data[10];
-                        let fw = format!(
-                            "{}.{}.{}.{}",
-                            (fw_h >> 4) & 0xF,
-                            fw_h & 0xF,
-                            (fw_l >> 4) & 0xF,
-                            fw_l & 0xF
-                        );
-                        let fw_changed = st.firmware.as_deref() != Some(fw.as_str());
-                        st.firmware = Some(fw);
-                        st.battery = Some(match data[11] {
-                            4 => 100,
-                            3 => 75,
-                            2 => 50,
-                            1 => 25,
-                            _ => 0,
-                        });
+                        let fw_changed = st.apply_device_info(&info);
                         if fw_changed {
                             fw_update::reevaluate_update(&mut st);
+                            info!(
+                                device_id = info.device_id,
+                                firmware = %info.firmware_version(),
+                                battery = info.battery_level(),
+                                connection = info.connection_type,
+                                "device info"
+                            );
                         }
                     } else if n >= PACKET_LEN {
                         // ignore other vendor replies
@@ -659,6 +685,9 @@ fn main() {
             let (lock, cv) = &*state;
             let mut st = lock.lock().expect("state");
             st.connected = false;
+            st.firmware = None;
+            st.battery = None;
+            st.device_id = None;
             if st.pending.is_some() {
                 st.pending = None;
                 st.pending_result = Some(json!({"ok": false, "error": "disconnected"}));
